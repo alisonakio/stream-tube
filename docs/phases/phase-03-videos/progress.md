@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 2/12 completed
+**SIs:** 3/12 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -27,9 +27,17 @@
   - `tsc --noEmit` e `eslint src/storage` passaram limpos. `npm install` voltou a apontar vulnerabilidades no `npm audit` (não investigado, fora de escopo).
 
 ### SI-03.3 — Criar entidade Video e gerador de public_id
-- **Status:** pending
-- **Tests:** -
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 9 passing (2 unit `public-id.util`, 1 compilação `VideosModule`, 6 integração `Video`). Também passaram `migrations.integration-spec.ts` (2) e as 10 suítes existentes ajustadas: 74 testes no total
+- **Observations:**
+  - A regra `.claude/rules/nestjs-entities.md` pede os dois lados da relação. Por isso o `Channel` ganhou `@OneToMany videos`, além do `ManyToOne` previsto no plano.
+  - Como o `Channel` passou a referenciar o `Video`, toda suíte que monta um DataSource de teste precisa incluir o `Video` em `ALL_ENTITIES`; sem isso o TypeORM falha ao montar a metadata. As 10 suítes existentes que declaram essa lista foram ajustadas. Centralizar essa lista num helper de teste fica como tarefa separada.
+  - `cleanAllTables` (`src/test/create-test-data-source.ts`) agora apaga `videos` antes de `channels`, por causa da FK.
+  - A migration `1797980945189-CreateVideos` foi gerada pelo CLI do TypeORM (`migration:generate`), conforme a regra, e formatada com o Prettier. Ela cria os tipos enum nomeados `video_processing_status` e `video_publication_status`, o unique em `public_id`, os índices `channel_id` e (`processing_status`, `updated_at`) e a FK para `channels` com o padrão `NO ACTION`. Ainda não foi aplicada na base de dev (`migration:run`).
+  - `migrations.integration-spec.ts` agora espera 3 migrations e 5 tabelas. O teste de revert passou a cobrir a última migration (`videos` + enums) em vez das tabelas de token.
+  - As colunas `bigint` e `numeric` (`declared_size_bytes`, `bitrate`, `size_bytes`, `duration_seconds`) são tipadas como `string`, porque é assim que o driver `pg` as devolve sem perder precisão. Os SIs que consomem esses campos (SI-03.4 e SI-03.8) precisam converter.
+  - `created_at`/`updated_at` usam `timestamptz`, conforme o Data Model; as entidades antigas usam `timestamp`.
+  - O ESLint tem 1 warning em `auth.service.integration-spec.ts:469` (`no-unsafe-argument`). Ele já existia antes deste SI.
 
 ### SI-03.4 — Endpoint POST /videos (iniciar upload + rascunho)
 - **Status:** pending
