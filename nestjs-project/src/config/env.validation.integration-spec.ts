@@ -6,9 +6,17 @@ const requiredEnv = {
   DB_NAME: 'db',
   JWT_SECRET: 'secret',
   JWT_REFRESH_SECRET: 'refresh-secret',
+  S3_ENDPOINT: 'http://minio:9000',
+  S3_PUBLIC_ENDPOINT: 'http://localhost:9000',
+  S3_REGION: 'us-east-1',
+  S3_ACCESS_KEY: 'access',
+  S3_SECRET_KEY: 'secret',
+  S3_BUCKET: 'bucket',
+  REDIS_HOST: 'redis',
+  REDIS_PORT: '6379',
 };
 
-const validate = (env: Record<string, string>) =>
+const validate = (env: Record<string, string | undefined>) =>
   envValidationSchema.validate(
     { ...requiredEnv, ...env },
     { allowUnknown: true, abortEarly: false },
@@ -37,5 +45,35 @@ describe('envValidationSchema — SWAGGER_ENABLED', () => {
     const { error } = result;
     expect(error).toBeUndefined();
     expect(value.SWAGGER_ENABLED).toBe('false');
+  });
+});
+
+describe('envValidationSchema — storage and queue keys', () => {
+  it('should accept the complete storage and queue key set', () => {
+    const { error } = validate({});
+    expect(error).toBeUndefined();
+  });
+
+  it.each([
+    'S3_ENDPOINT',
+    'S3_PUBLIC_ENDPOINT',
+    'S3_REGION',
+    'S3_ACCESS_KEY',
+    'S3_SECRET_KEY',
+    'S3_BUCKET',
+    'REDIS_HOST',
+    'REDIS_PORT',
+  ])('should reject boot without %s, naming the key', (key) => {
+    const { error } = validate({ [key]: undefined });
+    expect(error).toBeDefined();
+    expect(error!.message).toContain(key);
+  });
+
+  it('should apply defaults for S3_URL_TTL_SECONDS and QUEUE_PREFIX', () => {
+    const { value } = validate({}) as {
+      value: { S3_URL_TTL_SECONDS: number; QUEUE_PREFIX: string };
+    };
+    expect(value.S3_URL_TTL_SECONDS).toBe(3600);
+    expect(value.QUEUE_PREFIX).toBe('bull');
   });
 });
