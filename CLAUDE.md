@@ -67,6 +67,15 @@ If any of these fails, the task is not done — fix the underlying issue before 
   - `dev` — integration branch; all feature/bugfix/hotfix branches start from `dev` and merge back into `dev`
   - When `dev` is stable, it is merged into `main`
 
+## Mandatory Stops
+
+Stop and end the turn whenever the next step is:
+
+- a command only the user can type: `/research`, `/plan-context`, `/plan-validate`, `/plan-resolve`, `/plan-build`, `/plan-test-specs`, `/implement`, `/decide`, `/simplify`, `/code-review`, `/mcp`, `/clear`, `/plugin`;
+- merging a pull request that the next step depends on.
+
+When stopping, state the exact command (or pull request) and what will happen after it. Do not simulate the skill or carry on without it.
+
 ## Testing Policy
 
 Every change must be tested. During development, run only the tests related to the modified code. Before finishing, always run the full test suite to ensure nothing is broken.
