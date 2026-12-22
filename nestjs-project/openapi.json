@@ -438,6 +438,64 @@
           "auth"
         ]
       }
+    },
+    "/videos": {
+      "post": {
+        "description": "Pre-registers the video as a draft in the caller's channel and opens a multipart upload in the storage. The file bytes go straight to the storage through the part URLs from POST /videos/:id/upload/part-urls.",
+        "operationId": "VideosController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVideoDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Draft created and multipart upload opened",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitiateUploadResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed: missing or invalid fields, MIME type outside the allowlist, or size above 10 GiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Start a video upload",
+        "tags": [
+          "videos"
+        ]
+      }
     }
   },
   "info": {
@@ -480,6 +538,59 @@
       "ResetPasswordDto": {
         "type": "object",
         "properties": {}
+      },
+      "CreateVideoDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "InitiateUploadResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The video's public id, used in every /videos/:id URL",
+            "example": "aB3dE5gH7jK"
+          },
+          "title": {
+            "type": "string",
+            "example": "Minhas férias"
+          },
+          "processing_status": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "processing",
+              "ready",
+              "failed"
+            ],
+            "example": "uploading"
+          },
+          "publication_status": {
+            "type": "string",
+            "enum": [
+              "draft"
+            ],
+            "example": "draft"
+          },
+          "part_size_bytes": {
+            "type": "number",
+            "description": "Size of every part except the last one",
+            "example": 16777216
+          },
+          "part_count": {
+            "type": "number",
+            "description": "Number of parts to upload: ceil(size_bytes / part_size_bytes)",
+            "example": 4
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "processing_status",
+          "publication_status",
+          "part_size_bytes",
+          "part_count"
+        ]
       },
       "ApiErrorEnvelope": {
         "type": "object",

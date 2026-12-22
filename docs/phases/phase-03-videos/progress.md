@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 3/12 completed
+**SIs:** 4/12 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -40,9 +40,19 @@
   - O ESLint tem 1 warning em `auth.service.integration-spec.ts:469` (`no-unsafe-argument`). Ele já existia antes deste SI.
 
 ### SI-03.4 — Endpoint POST /videos (iniciar upload + rascunho)
-- **Status:** pending
-- **Tests:** -
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 29 passing (15 unit `videos.service.spec`, 4 integração `videos.service`, 5 integração `channels.service` incluindo 2 de `findByUserId`, 1 compilação `VideosModule`, 4 e2e `videos-create`)
+- **Observations:**
+  - Ordem do `initiateUpload`: grava o rascunho primeiro (com nova tentativa em colisão de `public_id`, até 5 vezes) e só depois abre o multipart, porque a key `videos/{public_id}` depende do id final. Se o storage falhar, a linha é apagada (compensação) e o erro sobe. Assim não fica vídeo `uploading` sem `multipart_upload_id`.
+  - Usuário sem canal lança `Error` genérico (vira 500). O Error Catalog não tem código para isso e todo usuário ganha canal no registro, então é tratado como invariante quebrada, não como erro de domínio.
+  - O título é truncado por code point (`Array.from`), não por unidade UTF-16, para não partir emoji/caracteres fora do BMP no limite de 100.
+  - Criei `src/common/database/pg-errors.ts` (`isPgUniqueViolationOnColumn`). O `ChannelsService` tem uma cópia privada da mesma função. Trocar a cópia pelo helper comum fica como tarefa separada.
+  - Constantes do domínio em `src/videos/videos.constants.ts` (allowlist de MIME, 10 GiB, 16 MiB, limites de título e nome de arquivo).
+  - Resposta documentada com um DTO de resposta (`InitiateUploadResponseDto`, com `@ApiProperty`), em vez de schema inline.
+  - `videos.module.spec.ts` passou a importar `ConfigModule.forRoot()`, porque o `StorageModule` agora faz parte do `VideosModule`.
+  - `openapi.json` regenerado: `/videos` POST tem 201/400/401 e `security: access-token`. Mas o schema de `CreateVideoDto` saiu vazio (`properties: {}`). Isso já acontecia com todos os DTOs de request (o `RegisterDto` também está vazio no arquivo commitado): o `openapi:export` roda via `ts-node`, sem o plugin do Swagger, e `src/metadata.ts` é um stub. Corrigir o pipeline de export fica como tarefa separada.
+  - Os testes que abrem multipart no MinIO fazem abort no final, para não deixar upload órfão no bucket.
+  - `test/jest-e2e.json` ganhou `maxWorkers: 1`.
 
 ### SI-03.5 — Endpoint POST /videos/:id/upload/part-urls
 - **Status:** pending
