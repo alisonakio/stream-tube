@@ -47,6 +47,8 @@ Given (not reopened): object storage is S3-compatible (MinIO in dev, S3 in prod)
 
 **Decision:** A (BullMQ on Redis)
 
+**Libraries:** bullmq, @nestjs/bullmq
+
 ---
 
 ## TD-02: 10GB Upload Protocol Without Passing Through the API
@@ -103,6 +105,8 @@ Given (not reopened): object storage is S3-compatible (MinIO in dev, S3 in prod)
 **Recommendation:** A. TD-02/A depends on presigned `UploadPart` and `ResponseContentDisposition`, which only the AWS SDK covers cleanly, and it is the same client in prod.
 
 **Decision:** A (AWS SDK v3)
+
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
 
 ---
 
@@ -229,6 +233,10 @@ Given (not reopened): object storage is S3-compatible (MinIO in dev, S3 in prod)
 **Recommendation:** A. The capability asks for playback without a full download, which HTTP Range on the original already gives. HLS can be added later as an extra artifact without changing the upload or ID contracts.
 
 **Decision:** A (Progressive playback via HTTP Range)
+
+**Revisions:**
+
+- 2026-12-22 — Accepted upload formats restricted to browser-streamable containers: MP4 (H.264 + AAC) and WebM (VP8/VP9 + Opus/Vorbis). The MIME type is checked against the allowlist at upload initiation (rejected before any part URL is signed), and the worker re-checks the real container/codecs with ffprobe; anything outside the allowlist goes to `failed` via TD-11's unrecoverable path. No remux: MP4s with `moov` at the end are accepted as-is (the browser does one extra range seek), so Option B's full read/write is still avoided. _Rationale:_ Option A's playback depends on the uploaded codec/container (already noted in its Cons); this pins the allowlist and where it is enforced, closing validation MD-1 of phase-03-videos without changing the decided option.
 
 ---
 
