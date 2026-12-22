@@ -32,7 +32,9 @@ describe('envValidationSchema — SWAGGER_ENABLED', () => {
   });
 
   it('should apply default false when SWAGGER_ENABLED is not set', () => {
-    const { value, error } = validate({});
+    const result = validate({});
+    const value = result.value as { SWAGGER_ENABLED: string };
+    const { error } = result;
     expect(error).toBeUndefined();
     expect(value.SWAGGER_ENABLED).toBe('false');
   });
