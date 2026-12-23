@@ -198,9 +198,39 @@ describe('VideoProcessor (integration)', () => {
     expect(
       await storageService.headObject(`thumbnails/${video.public_id}.jpg`),
     ).toBeNull();
-    // The object keeps the declared Content-Type: it is never rewritten
-    const object = await storageService.headObject(video.storage_key);
-    expect(object?.contentType).toBe('video/mp4');
+    // A rejected upload is deleted, never rewritten to its real type
+    expect(await storageService.headObject(video.storage_key)).toBeNull();
+  }, 30000);
+
+  it('leaves the bucket without videos/{public_id} after UNSUPPORTED_FORMAT', async () => {
+    const video = await createProcessingVideo(fixtures.mkv, 'video/mp4');
+    expect(await storageService.headObject(video.storage_key)).not.toBeNull();
+
+    await expect(processor.process(buildJob(video.id))).rejects.toBeInstanceOf(
+      UnrecoverableError,
+    );
+
+    expect(video.storage_key).toBe(`videos/${video.public_id}`);
+    expect(await storageService.headObject(video.storage_key)).toBeNull();
+    const row = await videoRepository.findOneByOrFail({ id: video.id });
+    expect(row.processing_status).toBe(VideoProcessingStatus.FAILED);
+  }, 30000);
+
+  it('does not fail when cleaning up a video whose files are already gone', async () => {
+    const video = await createProcessingVideo(
+      Buffer.from('not a video at all'),
+      'video/mp4',
+    );
+    await storageService.deleteObject(video.storage_key);
+
+    await processor.onFailed(
+      buildJob(video.id, 3),
+      new Error('object vanished'),
+    );
+
+    const row = await videoRepository.findOneByOrFail({ id: video.id });
+    expect(row.failure_reason).toBe(VideoFailureReason.PROBE_FAILED);
+    expect(await storageService.headObject(video.storage_key)).toBeNull();
   }, 30000);
 
   it('fails an unreadable object with PROBE_FAILED once the attempts are exhausted', async () => {
@@ -223,6 +253,7 @@ describe('VideoProcessor (integration)', () => {
     const row = await videoRepository.findOneByOrFail({ id: video.id });
     expect(row.processing_status).toBe(VideoProcessingStatus.FAILED);
     expect(row.failure_reason).toBe(VideoFailureReason.PROBE_FAILED);
+    expect(await storageService.headObject(video.storage_key)).toBeNull();
   }, 30000);
 
   it('does not change the row nor the thumbnail when a ready video is reprocessed', async () => {

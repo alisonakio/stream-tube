@@ -24,8 +24,11 @@ import {
   matchesDeclaredMimeType,
 } from './video-format';
 import {
+  buildThumbnailKey,
+  deleteFailedVideoFiles,
+} from './video-files.cleanup';
+import {
   THUMBNAIL_CONTENT_TYPE,
-  THUMBNAIL_KEY_PREFIX,
   THUMBNAIL_MAX_POSITION_SECONDS,
   THUMBNAIL_MIN_DURATION_SECONDS,
   THUMBNAIL_POSITION_RATIO,
@@ -119,13 +122,13 @@ export class VideoProcessor extends WorkerHost {
     const probe = await this.probe(url);
     const format = matchAllowedFormat(probe);
     if (!format) {
-      await this.markFailed(video.id, VideoFailureReason.UNSUPPORTED_FORMAT);
+      await this.failAndCleanUp(video, VideoFailureReason.UNSUPPORTED_FORMAT);
       throw new UnrecoverableError(
         `Video ${video.id} is outside the format allowlist`,
       );
     }
     if (!matchesDeclaredMimeType(format.container, video.declared_mime_type)) {
-      await this.markFailed(video.id, VideoFailureReason.UNSUPPORTED_FORMAT);
+      await this.failAndCleanUp(video, VideoFailureReason.UNSUPPORTED_FORMAT);
       throw new UnrecoverableError(
         `Video ${video.id} is ${format.container} but was declared ${video.declared_mime_type}`,
       );
@@ -134,7 +137,7 @@ export class VideoProcessor extends WorkerHost {
     const durationSeconds = parseNumber(probe.format.duration);
     await this.saveMetadata(video.id, probe, format, durationSeconds);
 
-    const thumbnailKey = `${THUMBNAIL_KEY_PREFIX}${video.public_id}.jpg`;
+    const thumbnailKey = buildThumbnailKey(video.public_id);
     await this.generateThumbnail(
       url,
       computeThumbnailPosition(durationSeconds),
@@ -171,7 +174,15 @@ export class VideoProcessor extends WorkerHost {
         ? VideoFailureReason.THUMBNAIL_FAILED
         : VideoFailureReason.PROBE_FAILED;
     try {
-      await this.markFailed(job.data.videoId, reason);
+      const video = await this.videoRepository.findOne({
+        select: { id: true, public_id: true, storage_key: true },
+        where: { id: job.data.videoId },
+      });
+      if (!video) {
+        this.logger.warn(`Video ${job.data.videoId} no longer exists`);
+        return;
+      }
+      await this.failAndCleanUp(video, reason);
     } catch (markError) {
       // Event handler: rethrowing would only crash the worker; the sweep
       // still finds the video stuck in `processing`
@@ -225,17 +236,25 @@ export class VideoProcessor extends WorkerHost {
     );
   }
 
-  /** Status-guarded: never overwrites a video another path already finished. */
-  private async markFailed(
-    videoId: string,
+  /**
+   * Marks the video `failed` and deletes its files. Only the call whose
+   * status-guarded update wins deletes them: when it affects no row another
+   * path already moved the video on, and the files may still be in use.
+   */
+  private async failAndCleanUp(
+    video: Pick<Video, 'id' | 'public_id' | 'storage_key'>,
     reason: VideoFailureReason,
   ): Promise<void> {
-    await this.videoRepository.update(
-      { id: videoId, processing_status: VideoProcessingStatus.PROCESSING },
+    const { affected } = await this.videoRepository.update(
+      { id: video.id, processing_status: VideoProcessingStatus.PROCESSING },
       {
         processing_status: VideoProcessingStatus.FAILED,
         failure_reason: reason,
       },
     );
+    if (!affected) {
+      return;
+    }
+    await deleteFailedVideoFiles(this.storageService, this.logger, video);
   }
 }

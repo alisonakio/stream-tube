@@ -89,11 +89,13 @@ describe('VideoProcessor', () => {
   let processor: VideoProcessor;
   const videoRepository = {
     findOneBy: jest.fn(),
+    findOne: jest.fn(),
     update: jest.fn(),
   };
   const storageService = {
     presignGet: jest.fn(),
     putObject: jest.fn(),
+    deleteObject: jest.fn(),
   };
   const ffmpegService = {
     probe: jest.fn(),
@@ -105,9 +107,11 @@ describe('VideoProcessor', () => {
   beforeEach(async () => {
     jest.resetAllMocks();
     videoRepository.findOneBy.mockResolvedValue(buildVideo());
+    videoRepository.findOne.mockResolvedValue(buildVideo());
     videoRepository.update.mockResolvedValue({ affected: 1 });
     storageService.presignGet.mockResolvedValue(SIGNED_URL);
     storageService.putObject.mockResolvedValue(undefined);
+    storageService.deleteObject.mockResolvedValue(undefined);
     ffmpegService.probe.mockResolvedValue(buildProbe({}));
     ffmpegService.extractFrame.mockResolvedValue(frame);
 
@@ -470,6 +474,116 @@ describe('VideoProcessor', () => {
           new ProbeFailedError(new Error('x')),
         ),
       ).resolves.toBeUndefined();
+    });
+
+    it('should do nothing when the video no longer exists', async () => {
+      videoRepository.findOne.mockResolvedValue(null);
+
+      await processor.onFailed(
+        buildJob({ attemptsMade: 3 }),
+        new ProbeFailedError(new Error('x')),
+      );
+
+      expect(videoRepository.update).not.toHaveBeenCalled();
+      expect(storageService.deleteObject).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('failed cleanup', () => {
+    const objectKey = `videos/${PUBLIC_ID}`;
+    const thumbnailKey = `thumbnails/${PUBLIC_ID}.jpg`;
+
+    /** Each terminal path of the processor, run to the `failed` update. */
+    const failurePaths: [string, () => Promise<unknown>][] = [
+      [
+        'UNSUPPORTED_FORMAT (allowlist)',
+        () => {
+          ffmpegService.probe.mockResolvedValue(buildProbe({ video: 'hevc' }));
+          return processor.process(buildJob()).catch(() => undefined);
+        },
+      ],
+      [
+        'UNSUPPORTED_FORMAT (declared MIME type)',
+        () => {
+          videoRepository.findOneBy.mockResolvedValue(
+            buildVideo({ declared_mime_type: 'video/webm' }),
+          );
+          return processor.process(buildJob()).catch(() => undefined);
+        },
+      ],
+      [
+        'PROBE_FAILED',
+        () =>
+          processor.onFailed(
+            buildJob({ attemptsMade: 3 }),
+            new ProbeFailedError(new Error('x')),
+          ),
+      ],
+      [
+        'THUMBNAIL_FAILED',
+        () =>
+          processor.onFailed(
+            buildJob({ attemptsMade: 3 }),
+            new ThumbnailFailedError(new Error('x')),
+          ),
+      ],
+    ];
+
+    it.each(failurePaths)(
+      'should delete the object and the thumbnail after %s',
+      async (_label, fail) => {
+        await fail();
+
+        expect(storageService.deleteObject).toHaveBeenCalledTimes(2);
+        expect(storageService.deleteObject).toHaveBeenCalledWith(objectKey);
+        expect(storageService.deleteObject).toHaveBeenCalledWith(thumbnailKey);
+        // The status is written before anything is deleted
+        expect(videoRepository.update.mock.invocationCallOrder[0]).toBeLessThan(
+          storageService.deleteObject.mock.invocationCallOrder[0],
+        );
+      },
+    );
+
+    it.each(failurePaths)(
+      'should not delete anything after %s when the update affects no row',
+      async (_label, fail) => {
+        videoRepository.update.mockResolvedValue({ affected: 0 });
+
+        await fail();
+
+        expect(storageService.deleteObject).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should keep the failed status and still try the thumbnail when deleting the object fails', async () => {
+      storageService.deleteObject.mockRejectedValueOnce(new Error('s3 down'));
+
+      await expect(
+        processor.onFailed(
+          buildJob({ attemptsMade: 3 }),
+          new ProbeFailedError(new Error('x')),
+        ),
+      ).resolves.toBeUndefined();
+
+      expect(videoRepository.update).toHaveBeenCalledTimes(1);
+      expect(videoRepository.update).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          processing_status: VideoProcessingStatus.FAILED,
+        }),
+      );
+      expect(storageService.deleteObject).toHaveBeenCalledWith(thumbnailKey);
+    });
+
+    it('should still reject UNSUPPORTED_FORMAT as unrecoverable when the delete fails', async () => {
+      ffmpegService.probe.mockResolvedValue(buildProbe({ video: 'hevc' }));
+      storageService.deleteObject.mockRejectedValue(new Error('s3 down'));
+
+      await expect(processor.process(buildJob())).rejects.toBeInstanceOf(
+        UnrecoverableError,
+      );
+
+      expect(videoRepository.update).toHaveBeenCalledTimes(1);
     });
   });
 });
