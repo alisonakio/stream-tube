@@ -13,6 +13,7 @@
   - AC "inicia e conecta ao Redis": a API sobe com o BullModule configurado, mas ainda não abre conexão no Redis, porque o BullMQ só conecta quando uma fila é registrada. A conexão real passa a existir no SI-03.6 (`registerQueue`).
   - `ts-node src/main` falha com `Cannot find module './metadata.js'` (metadata do plugin do Swagger). Isso já existia antes deste SI; o boot foi validado com `node dist/main` após o build.
   - `npm audit` reportou vulnerabilidades após o install (não investigado, fora de escopo).
+  - Revisão 3 (2026-12-23): `S3_URL_TTL_SECONDS` passa a ter máximo de 604800 s (7 dias), o limite do SigV4, validado no Joi. O worker não usa mais essa variável (ver SI-03.8).
 
 ### SI-03.2 — Criar StorageModule (AWS SDK v3)
 - **Status:** completed
@@ -83,6 +84,7 @@
   - Como o `VideosModule` agora registra a fila, qualquer teste que o monte precisa de `BullModule.forRoot` e do Redis no ar (`videos.module.spec`, a integração do `videos.service` e todos os e2e que sobem o `AppModule`).
   - `openapi.json` regenerado: a rota tem 202/400/401/404/409 e `security: access-token`. O schema de `CompleteUploadDto` saiu vazio, pelo problema de export já registrado no SI-03.4 (o `CompleteUploadResponseDto`, com `@ApiProperty`, saiu completo).
   - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
+  - Revisão 3 (2026-12-23): só `InvalidPart`, `InvalidPartOrder`, `EntityTooSmall` e `NoSuchUpload` sem o objeto viram `INVALID_UPLOAD_PARTS` (400). Qualquer outro erro do storage sobe como 5xx e o vídeo continua em `uploading`. O log traz nome, código, status HTTP e mensagem. Isto substitui a observação acima de que qualquer erro do `completeMultipartUpload` virava 400.
 
 ### SI-03.7 — Endpoint DELETE /videos/:id/upload (abortar upload)
 - **Status:** completed
@@ -113,6 +115,7 @@
   - Os fixtures de teste (MP4 H.264/AAC, WebM VP9/Opus, MKV HEVC/AAC; 320x240, 2 s) são gerados pelo ffmpeg em tempo de teste (`src/test/video-fixtures.ts`), então nenhum binário entra no git. As integrações chamam `processor.process()`/`onFailed()` direto, sem subir um worker BullMQ. O ciclo real fila → worker fica para o e2e do SI-03.12.
   - `VideoFailureReason` ganhou `UNSUPPORTED_FORMAT`, `PROBE_FAILED` e `THUMBNAIL_FAILED` (coluna `varchar`, sem migration).
   - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
+  - Revisão 3 (2026-12-23): o worker assina a URL interna de ffprobe/ffmpeg com `WORKER_PRESIGN_TTL_SECONDS` (900 s, em `worker.constants.ts`) e deixou de injetar o `storageConfig`.
 
 ### SI-03.9 — Endpoint GET /videos/:id (status e metadados)
 - **Status:** completed

@@ -48,6 +48,7 @@ _Subprojects in scope:_
 **Revisions:**
 
 - 2026-05-12 — Esclarece que o CLI plugin (`classValidatorShim: true`) cobre apenas inferência de schemas de DTOs a partir de `class-validator`; documentação de operações, respostas tipadas por status code, contratos de erro (alinhados ao envelope de phase-02-auth/TD-07) e exemplos exigem decoradores explícitos (`@ApiOperation`, `@ApiResponse`, `@ApiBody`, `@ApiParam`, `@ApiQuery`, `@ApiExtraModels`). _Rationale:_ openapi.json gerado pelo bootstrap atual está genérico — sem detalhes de parâmetros, schemas de retorno por status, nem contratos de erro — porque a base instalada se apoiou só na introspecção automática. Esta revisão fixa que enriquecimento via decoradores explícitos faz parte da Option A escolhida, não é trabalho fora do escopo do TD.
+- 2026-12-23 — O CLI plugin só roda em `nest build`; sob ts-node o `openapi:export` exportava todos os DTOs de request sem `properties` (`RegisterDto`, `CreateVideoDto` etc.). O script passa a compilar com `nest build -p tsconfig.openapi.json` (saída em `dist-openapi/`, fora do git) e a executar `node dist-openapi/openapi-export.js`, para o `openapi.json` sair igual ao da app compilada. Um DTO com validador próprio, que o plugin não lê, declara `@ApiProperty` com os limites (`CreateVideoDto.filename`). A Option A continua a mesma.
 
 ---
 

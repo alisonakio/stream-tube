@@ -2,7 +2,7 @@
 kind: task
 name: task-openapi-docs-nestjs
 sources_mtime:
-  docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-05-12T15:39:23-03:00"
+  docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-23T17:31:57Z"
   docs/decisions/technical-decisions-phase-01-configuracao-base.md: "2026-05-12T14:01:33-03:00"
   docs/decisions/technical-decisions-phase-02-auth.md: "2026-05-12T14:01:41-03:00"
   docs/phases/phase-02-auth/context.md: "2026-05-12T14:01:10-03:00"
@@ -20,7 +20,7 @@ sources_mtime:
 | Ref | Source | Scope | Topic | Status | Decision | Libraries |
 |-----|--------|-------|-------|--------|----------|-----------|
 | openapi-docs-nestjs/TD-01 | ad-hoc | Backend | OpenAPI Documentation Tooling | decided | A (@nestjs/swagger + CLI plugin) | @nestjs/swagger |
-|     └─ Last revision: 2026-05-12 — Esclarece que o CLI plugin (`classValidatorShim: true`) cobre apenas inferê… | | | | | | |
+|     └─ Last revision: 2026-12-23 — O CLI plugin só roda em `nest build`; sob ts-node o `openapi:export` exportava todos o… | | | | | | |
 | openapi-docs-nestjs/TD-02 | ad-hoc | Cross-layer | OpenAPI Spec Artifact Strategy | decided | C (Runtime UI + openapi.json exportado) | — |
 | openapi-docs-nestjs/TD-03 | ad-hoc | Backend | Production Exposure Policy for Swagger UI | decided | B (Apenas em dev/staging via env flag) | — |
 
@@ -37,6 +37,7 @@ _Source files:_
 
 **Revisions:**
 - 2026-05-12 — Esclarece que o CLI plugin (`classValidatorShim: true`) cobre apenas inferência de schemas de DTOs a partir de `class-validator`; documentação de operações, respostas tipadas por status code, contratos de erro (alinhados ao envelope de phase-02-auth/TD-07) e exemplos exigem decoradores explícitos (`@ApiOperation`, `@ApiResponse`, `@ApiBody`, `@ApiParam`, `@ApiQuery`, `@ApiExtraModels`). _Rationale:_ openapi.json gerado pelo bootstrap atual está genérico — sem detalhes de parâmetros, schemas de retorno por status, nem contratos de erro — porque a base instalada se apoiou só na introspecção automática. Esta revisão fixa que enriquecimento via decoradores explícitos faz parte da Option A escolhida, não é trabalho fora do escopo do TD.
+- 2026-12-23 — O CLI plugin só roda em `nest build`; sob ts-node o `openapi:export` exportava todos os DTOs de request sem `properties` (`RegisterDto`, `CreateVideoDto` etc.). O script passa a compilar com `nest build -p tsconfig.openapi.json` (saída em `dist-openapi/`, fora do git) e a executar `node dist-openapi/openapi-export.js`, para o `openapi.json` sair igual ao da app compilada. Um DTO com validador próprio, que o plugin não lê, declara `@ApiProperty` com os limites (`CreateVideoDto.filename`). A Option A continua a mesma.
 
 ### openapi-docs-nestjs/TD-02
 

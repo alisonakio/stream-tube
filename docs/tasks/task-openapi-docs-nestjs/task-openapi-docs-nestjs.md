@@ -3,9 +3,9 @@ kind: task
 name: task-openapi-docs-nestjs
 test_specs_aware: true
 sources_mtime:
-  docs/tasks/task-openapi-docs-nestjs/context.md: "2026-05-12T15:45:10-03:00"
+  docs/tasks/task-openapi-docs-nestjs/context.md: "2026-12-23T17:32:11Z"
   docs/tasks/task-openapi-docs-nestjs/library-refs.md: "2026-05-12T14:29:23-03:00"
-  docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-05-12T15:39:23-03:00"
+  docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-23T17:31:57Z"
 ---
 
 # task-openapi-docs-nestjs
@@ -101,7 +101,7 @@ Implementar documentação OpenAPI no projeto NestJS — tooling, estratégia do
 **Technical actions:**
 
 1. Criar `nestjs-project/src/openapi-export.ts` com `bootstrap` que chama `NestFactory.create(AppModule, { logger: false })`, monta `DocumentBuilder` idêntico ao de SI-3 (mesmo `setTitle/setVersion/addBearerAuth`), chama `SwaggerModule.createDocument(app, document)`, grava `writeFileSync('openapi.json', JSON.stringify(document, null, 2))` e termina com `await app.close()` (per library-refs § 6).
-2. Adicionar `"openapi:export": "ts-node -r tsconfig-paths/register src/openapi-export.ts"` em `nestjs-project/package.json` → `scripts` (per library-refs § 6).
+2. Adicionar `"openapi:export": "nest build -p tsconfig.openapi.json && node dist-openapi/openapi-export.js"` (ajustado em 2026-12-23: sob ts-node o plugin não roda e os DTOs de request saíam vazios; per `openapi-docs-nestjs/TD-01` revision 2026-12-23) em `nestjs-project/package.json` → `scripts` (per library-refs § 6).
 3. Versionar `nestjs-project/openapi.json` inicial gerado pela primeira execução do script, para que o diff de PR exponha mudanças de contrato (per `openapi-docs-nestjs/TD-02` Recommendation — "fundação correta para futura integração FE").
 
 **Tests:**
