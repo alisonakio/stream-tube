@@ -1,6 +1,7 @@
 FROM node:25.6.0-slim
 
-RUN apt update && apt install -y procps curl
+# ffmpeg/ffprobe: video-worker probes uploads and extracts thumbnails (tests run here too)
+RUN apt update && apt install -y procps curl ffmpeg
 
 WORKDIR /home/node/app
 

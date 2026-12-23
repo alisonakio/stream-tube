@@ -4,8 +4,8 @@ name: task-openapi-docs-nestjs
 status: clean
 issue_count: 0
 sources_mtime:
-  docs/tasks/task-openapi-docs-nestjs/context.md: "2026-05-12T15:45:10-03:00"
-  docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-05-12T15:39:23-03:00"
+  docs/tasks/task-openapi-docs-nestjs/context.md: "2026-12-23T17:32:11Z"
+  docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-23T17:31:57Z"
 issues:
   - id: OQ-1
     status: resolved

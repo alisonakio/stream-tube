@@ -28,6 +28,7 @@
   - Reused `buildSwaggerConfig()` from `src/swagger/swagger-document.ts` to keep DocumentBuilder config DRY between `main.ts` and `openapi-export.ts`.
   - `exportSpec` accepts an optional `outputPath` parameter (defaults to `'openapi.json'`) so the integration test can write to a temp file without touching the project root.
   - `openapi.json` written to `nestjs-project/openapi.json` via first script run; file is ready to be versioned.
+  - 2026-12-23: o script rodava via `ts-node`, sem o CLI plugin, e todos os DTOs de request saíam sem `properties`. Agora roda `nest build -p tsconfig.openapi.json` e executa o resultado em `dist-openapi/`; o `openapi.json` regerado traz as propriedades dos DTOs de request.
 
 ### SI-5 — Enriquecer spec OpenAPI com decoradores explícitos nos controllers/DTOs existentes
 - **Status:** completed
