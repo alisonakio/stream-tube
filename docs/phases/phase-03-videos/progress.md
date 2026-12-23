@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 8/12 completed
+**SIs:** 9/12 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -115,9 +115,15 @@
   - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.9 — Endpoint GET /videos/:id (status e metadados)
-- **Status:** pending
-- **Tests:** -
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 8 passing (5 unit `video-response.dto.spec`; 3 e2e `videos-get`)
+- **Observations:**
+  - O mapeamento entidade → resposta fica em `VideoResponseDto.fromEntity`, e o controller só encadeia `findOwnedOrFail` + `fromEntity`. Não foi criado método novo no `VideosService`.
+  - `duration_seconds`, `bitrate` e `size_bytes` saem como `number` na resposta: o `pg` devolve `numeric`/`bigint` como string, e a conversão é feita no DTO. O plano lista só os nomes dos campos, sem os tipos. Como o teto é 10 GiB, os valores ficam bem abaixo de `Number.MAX_SAFE_INTEGER`.
+  - `openapi.json` regenerado: `GET /videos/{id}` tem 200/401/404 e `security: access-token`. O schema `VideoResponseDto` saiu completo, com os 16 campos, porque é um DTO de resposta com `@ApiProperty`. O 401 entrou pela regra de controllers, como no SI-03.7.
+  - Os nomes dos testes unitários usam `it('should ...')`, conforme `.claude/rules/nestjs-testing.md`.
+  - A ferramenta `TaskCreate` não estava disponível nesta sessão. O acompanhamento ficou só no progress file.
+  - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.10 — Endpoints GET /videos/:id/stream-url e /download-url
 - **Status:** pending
