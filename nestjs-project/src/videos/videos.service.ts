@@ -347,8 +347,9 @@ export class VideosService {
 
   /**
    * Gives up an upload in progress: frees the parts in the storage, then
-   * deletes the draft. The storage goes first so a failure there leaves the
-   * row in place for a retry (or the stuck-state sweep).
+   * deletes the draft and the object. The object is deleted even when the
+   * abort succeeds, because a complete that never reached the row leaves it
+   * assembled and the storage may not report the upload as gone.
    */
   async abortUpload(userId: string, publicId: string): Promise<void> {
     const video = await this.findOwnedOrFail(userId, publicId);
@@ -360,16 +361,21 @@ export class VideosService {
         uploadId,
       );
     } catch (err) {
-      // Already gone: an earlier abort reached the storage but not the database
+      // Already gone: an earlier abort or complete closed the upload
       if (!isNoSuchUploadError(err)) throw err;
     }
 
-    // Conditional: a concurrent complete may have moved the video on meanwhile
-    const { affected } = await this.videoRepository.delete({
-      id: video.id,
-      processing_status: VideoProcessingStatus.UPLOADING,
+    // Row first: the guarded delete locks it and spares the object of a video
+    // that left `uploading`. A storage failure rolls it back for a retry
+    await this.videoRepository.manager.transaction(async (manager) => {
+      const { affected } = await manager.getRepository(Video).delete({
+        id: video.id,
+        processing_status: VideoProcessingStatus.UPLOADING,
+      });
+      if (!affected) throw new InvalidUploadStateException();
+      // Idempotent: succeeds even when the upload never produced an object
+      await this.storageService.deleteObject(video.storage_key);
     });
-    if (!affected) throw new InvalidUploadStateException();
   }
 
   /** Short-lived URL to play the original through HTTP Range requests. */

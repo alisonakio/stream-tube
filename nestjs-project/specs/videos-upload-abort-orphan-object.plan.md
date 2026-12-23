@@ -6,11 +6,11 @@ si: SI-03.20
 target_file: test/videos-upload-abort-orphan-object.e2e-spec.ts
 ---
 
-# DELETE /videos/:id/upload (NoSuchUpload com objeto completo) — Test Plan
+# DELETE /videos/:id/upload (objeto já completo no storage) — Test Plan
 
 ## Application Overview
 
-Quando um `complete` anterior concluiu o `CompleteMultipartUpload` mas falhou antes de atualizar o banco, o vídeo continua `uploading` e o objeto `videos/{public_id}` já existe no bucket. Nesse caso, `DELETE /videos/:id/upload` recebe `NoSuchUpload` do storage e então roda numa mesma transação, nesta ordem, o delete condicional da linha (`processing_status = uploading`) e o `deleteObject`. Com `affected === 0`, responde `409` sem tocar no storage; se o `deleteObject` falhar, a transação é desfeita e a linha fica para nova tentativa.
+Quando um `complete` anterior concluiu o `CompleteMultipartUpload` mas falhou antes de atualizar o banco, o vídeo continua `uploading` e o objeto `videos/{public_id}` já existe no bucket. Nesse caso, `DELETE /videos/:id/upload` aborta no storage (o MinIO responde sucesso; outro storage pode responder `NoSuchUpload`) e, nos dois casos, roda numa mesma transação, nesta ordem, o delete condicional da linha (`processing_status = uploading`) e o `deleteObject`. Com `affected === 0`, responde `409` sem apagar o objeto; se o `deleteObject` falhar, a transação é desfeita e a linha fica para nova tentativa.
 
 ## Test Scenarios
 
@@ -52,7 +52,7 @@ Quando um `complete` anterior concluiu o `CompleteMultipartUpload` mas falhou an
 **Last sync:** 2026-12-23T14:37:22Z
 
 **Steps:**
-  1. Configurar um spy em `StorageService.abortMultipartUpload` que, antes de chamar a implementação real (que responde `NoSuchUpload`), grava `processing_status = processing` na linha do vídeo (simula um `complete` concorrente)
+  1. Configurar um spy em `StorageService.abortMultipartUpload` que, antes de chamar a implementação real, grava `processing_status = processing` na linha do vídeo (simula um `complete` concorrente)
   2. DELETE /videos/:id/upload como dono
     - expect: status `409` com `error: "INVALID_UPLOAD_STATE"`
     - expect: a linha do vídeo continua com `processing_status = processing`
