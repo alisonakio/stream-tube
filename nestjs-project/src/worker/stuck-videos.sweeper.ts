@@ -25,6 +25,7 @@ import {
   SWEEP_STUCK_VIDEOS_JOB,
   VIDEO_PROCESSING_QUEUE,
 } from '../videos/videos.constants';
+import { deleteFailedVideoFiles } from './video-files.cleanup';
 import {
   SWEEP_BATCH_SIZE,
   SWEEP_INTERVAL_MS,
@@ -106,7 +107,7 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
           }
         }
       }
-      await this.videoRepository.update(
+      const { affected } = await this.videoRepository.update(
         { id: video.id, processing_status: VideoProcessingStatus.UPLOADING },
         {
           processing_status: VideoProcessingStatus.FAILED,
@@ -114,6 +115,24 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
           multipart_upload_id: null,
         },
       );
+      // The upload may have been completed in the storage without the
+      // status ever leaving `uploading`: that object would be orphaned
+      if (affected && (await this.hasStoredObject(video))) {
+        await deleteFailedVideoFiles(this.storageService, this.logger, video);
+      }
+    }
+  }
+
+  private async hasStoredObject(video: Video): Promise<boolean> {
+    try {
+      return (await this.storageService.headObject(video.storage_key)) !== null;
+    } catch (error) {
+      // Background task: the video is already `failed`; only the cleanup is lost
+      this.logger.error(
+        `Could not check the object of failed video ${video.id}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+      return false;
     }
   }
 
@@ -131,13 +150,16 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
         continue;
       }
       if (state === 'failed') {
-        await this.videoRepository.update(
+        const { affected } = await this.videoRepository.update(
           { id: video.id, processing_status: VideoProcessingStatus.PROCESSING },
           {
             processing_status: VideoProcessingStatus.FAILED,
             failure_reason: VideoFailureReason.PROCESSING_TIMEOUT,
           },
         );
+        if (affected) {
+          await deleteFailedVideoFiles(this.storageService, this.logger, video);
+        }
         continue;
       }
       // A leftover completed job would swallow the publish (same jobId)
@@ -154,8 +176,14 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
     cutoff: Date,
   ): Promise<Video[]> {
     return this.videoRepository.find({
-      // The sweep only needs what it aborts, updates and re-publishes by
-      select: { id: true, storage_key: true, multipart_upload_id: true },
+      // The sweep only needs what it aborts, updates, deletes and
+      // re-publishes by
+      select: {
+        id: true,
+        public_id: true,
+        storage_key: true,
+        multipart_upload_id: true,
+      },
       where: { processing_status: status, updated_at: LessThan(cutoff) },
       order: { updated_at: 'ASC' },
       take: SWEEP_BATCH_SIZE,

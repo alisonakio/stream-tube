@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 14/17 completed
+**SIs:** 15/17 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -190,9 +190,18 @@
   - `tsc --noEmit` passou e o ESLint ficou limpo nos 4 arquivos alterados, depois do `--fix` de formatação. A suíte completa não foi rodada; fica para a verificação final.
 
 ### SI-03.15 (amendment of SI-03.8 + SI-03.11) — Falha terminal apaga objeto e thumbnail
-- **Status:** pending
-- **Tests:** —
-- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (item 1).
+- **Status:** completed
+- **Tests:** 68 passing (49 unit `video.processor.spec`, dos quais 11 novos; 8 integração `video.processor`, dos quais 2 novos; 11 integração `stuck-videos.sweeper`, dos quais 5 novos)
+- **Observations:**
+  - Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (item 1).
+  - Preflight: `stat -c` não existe no macOS; as mtimes foram lidas com `stat -f %m`. Nenhuma spec ficou STALE (maior diferença 422 s). O SI-03.15 não tem `**Test Specs:**`.
+  - A limpeza fica em `src/worker/video-files.cleanup.ts` (`deleteFailedVideoFiles` + `buildThumbnailKey`), usada pelo processor e pelo sweeper. Apaga as duas chaves em sequência; cada delete com erro só é logado e o próximo ainda roda. A ausência do objeto não precisa de tratamento: o `DeleteObject` do S3/MinIO já é idempotente.
+  - Processor: `markFailed` virou `failAndCleanUp`, que só apaga com `affected > 0`. O `onFailed` passou a ler o vídeo (`id`, `public_id`, `storage_key`) antes do update, porque o job só traz o `videoId`; vídeo inexistente vira no-op com warn.
+  - Sweeper: `findStale` passou a selecionar `public_id`. No `UPLOAD_ABANDONED`, "objeto já completo" é decidido por `headObject` depois do update vencedor; se o `headObject` falhar, o erro é logado e a limpeza não acontece. O plano não diz como detectar o objeto completo.
+  - Ajuste em teste do SI-03.13: a integração "WebM declarado como video/mp4" afirmava que o objeto continuava no bucket com `Content-Type: video/mp4`. Isso contradiz este SI, então a asserção virou "objeto apagado".
+  - As corridas do sweeper são simuladas com `mockImplementationOnce` em `abortMultipartUpload` / `getJobState`, chamando o próprio método por dentro (cai na implementação real). Sem `.bind`, como no SI-03.14.
+  - O `SIZE_MISMATCH` do `VideosService.completeUpload` continua apagando só o objeto (não há thumbnail nesse estado). Fora do escopo.
+  - `tsc --noEmit` passou; ESLint limpo nos 6 arquivos alterados depois de um ajuste de formatação no sweeper. A suíte completa não foi rodada; fica para a verificação final.
 
 ### SI-03.16 (amendment of SI-03.4) — initiateUpload aborta o multipart quando falha depois de criá-lo
 - **Status:** pending

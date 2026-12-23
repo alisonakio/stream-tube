@@ -51,6 +51,7 @@ describe('StuckVideosSweeper (integration)', () => {
   let rawClient: S3Client;
   let bucket: string;
   const openUploads: { key: string; uploadId: string }[] = [];
+  const storedObjects: string[] = [];
 
   beforeAll(async () => {
     module = await Test.createTestingModule({
@@ -97,6 +98,10 @@ describe('StuckVideosSweeper (integration)', () => {
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
+    for (const key of storedObjects.splice(0)) {
+      await storageService.deleteObject(key);
+    }
     for (const { key, uploadId } of openUploads.splice(0)) {
       try {
         await storageService.abortMultipartUpload(key, uploadId);
@@ -181,6 +186,122 @@ describe('StuckVideosSweeper (integration)', () => {
       await worker.close();
     }
   }
+
+  /** Stores the video's object and thumbnail, as a completed upload would. */
+  async function storeFiles(video: Video): Promise<string[]> {
+    const keys = [video.storage_key, `thumbnails/${video.public_id}.jpg`];
+    for (const key of keys) {
+      await storageService.putObject(key, Buffer.from('bytes'), 'video/mp4');
+      storedObjects.push(key);
+    }
+    return keys;
+  }
+
+  async function existingKeys(keys: string[]): Promise<string[]> {
+    const found: string[] = [];
+    for (const key of keys) {
+      if (await storageService.headObject(key)) found.push(key);
+    }
+    return found;
+  }
+
+  describe('failed cleanup', () => {
+    it('should delete the object and the thumbnail on PROCESSING_TIMEOUT', async () => {
+      const video = await createVideo(
+        VideoProcessingStatus.PROCESSING,
+        STALE_AGE,
+      );
+      const keys = await storeFiles(video);
+      await failProcessingJob(video.id);
+
+      await sweeper.sweep();
+
+      const row = await videoRepository.findOneByOrFail({ id: video.id });
+      expect(row.failure_reason).toBe(VideoFailureReason.PROCESSING_TIMEOUT);
+      expect(await existingKeys(keys)).toEqual([]);
+    });
+
+    it('should delete a completed object on UPLOAD_ABANDONED', async () => {
+      // Completed in the storage, but the status never left `uploading`
+      const video = await createVideo(
+        VideoProcessingStatus.UPLOADING,
+        STALE_AGE,
+      );
+      const keys = await storeFiles(video);
+
+      await sweeper.sweep();
+
+      const row = await videoRepository.findOneByOrFail({ id: video.id });
+      expect(row.failure_reason).toBe(VideoFailureReason.UPLOAD_ABANDONED);
+      expect(await existingKeys(keys)).toEqual([]);
+    });
+
+    it('should only abort the multipart upload on UPLOAD_ABANDONED without an object', async () => {
+      const video = await createVideo(
+        VideoProcessingStatus.UPLOADING,
+        STALE_AGE,
+        { withUpload: true },
+      );
+      const deleteSpy = jest.spyOn(storageService, 'deleteObject');
+
+      await sweeper.sweep();
+
+      expect(await openUploadIds(video.storage_key)).toEqual([]);
+      expect(deleteSpy).not.toHaveBeenCalled();
+    });
+
+    it('should keep the object of an upload completed before the sweep update', async () => {
+      const video = await createVideo(
+        VideoProcessingStatus.UPLOADING,
+        STALE_AGE,
+        { withUpload: true },
+      );
+      const keys = await storeFiles(video);
+      // The nested call runs the real method: Jest consumed the "once" already
+      jest
+        .spyOn(storageService, 'abortMultipartUpload')
+        .mockImplementationOnce(async (key: string, uploadId: string) => {
+          await storageService.abortMultipartUpload(key, uploadId);
+          // completeUpload wins the race and takes the video on
+          await videoRepository.update(
+            { id: video.id },
+            { processing_status: VideoProcessingStatus.PROCESSING },
+          );
+        });
+
+      await sweeper.sweep();
+
+      const row = await videoRepository.findOneByOrFail({ id: video.id });
+      expect(row.processing_status).toBe(VideoProcessingStatus.PROCESSING);
+      expect(await existingKeys(keys)).toEqual(keys);
+    });
+
+    it('should keep the files of a processing video that turns ready before the sweep update', async () => {
+      const video = await createVideo(
+        VideoProcessingStatus.PROCESSING,
+        STALE_AGE,
+      );
+      const keys = await storeFiles(video);
+      await failProcessingJob(video.id);
+      jest
+        .spyOn(processingQueue, 'getJobState')
+        .mockImplementationOnce(async (jobId: string) => {
+          const state = await processingQueue.getJobState(jobId);
+          // The processor finishes the video meanwhile
+          await videoRepository.update(
+            { id: video.id },
+            { processing_status: VideoProcessingStatus.READY },
+          );
+          return state;
+        });
+
+      await sweeper.sweep();
+
+      const row = await videoRepository.findOneByOrFail({ id: video.id });
+      expect(row.processing_status).toBe(VideoProcessingStatus.READY);
+      expect(await existingKeys(keys)).toEqual(keys);
+    });
+  });
 
   it('should fail an abandoned upload and abort its multipart upload', async () => {
     const video = await createVideo(
