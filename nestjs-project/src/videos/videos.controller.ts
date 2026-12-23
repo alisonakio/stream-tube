@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   HttpCode,
   HttpStatus,
   Param,
@@ -165,5 +166,44 @@ export class VideosController {
         etag: part.etag,
       })),
     );
+  }
+
+  @Delete(':id/upload')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Abort a video upload',
+    description:
+      'Aborts the multipart upload in the storage, freeing the uploaded parts, and deletes the draft video. Only allowed while the video is uploading.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: "The video's public id",
+    example: 'aB3dE5gH7jK',
+  })
+  @ApiResponse({
+    status: 204,
+    description: 'Upload aborted and draft deleted',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'VIDEO_NOT_FOUND: unknown id or the caller is not the owner',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'INVALID_UPLOAD_STATE: the video is no longer uploading',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async abortUpload(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+  ): Promise<void> {
+    await this.videosService.abortUpload(user.sub, id);
   }
 }

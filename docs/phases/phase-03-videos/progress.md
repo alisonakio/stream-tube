@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 6/12 completed
+**SIs:** 7/12 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -85,9 +85,16 @@
   - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.7 — Endpoint DELETE /videos/:id/upload (abortar upload)
-- **Status:** pending
-- **Tests:** -
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 54 passing (51 unit `videos.service.spec`, dos quais 10 novos de `abortUpload`; 3 e2e `videos-upload-abort`)
+- **Observations:**
+  - Se o storage responder `NoSuchUpload` no abort, o rascunho é apagado mesmo assim. Isso cobre o caso em que um abort anterior chegou ao storage mas não ao banco. Qualquer outro erro do storage sobe e a linha fica, para nova tentativa ou para a varredura (SI-03.11). O plano não trata esse caso; reaproveitei o `isNoSuchUploadError` do SI-03.6.
+  - O delete é condicionado a `processing_status = uploading` (revisão): um `complete` concorrente não tem a linha apagada, o abort responde 409.
+  - A ordem storage → delete é a do plano e está coberta no teste unitário (`invocationCallOrder`).
+  - Vídeo em `uploading` sem `multipart_upload_id` lança `Error` genérico (500), tratado como invariante quebrada, como nos SIs anteriores.
+  - O e2e confere `ListMultipartUploads` com um `S3Client` próprio, montado a partir do `storageConfig()` (mesmo padrão do `storage.service.integration-spec.ts`), porque o `StorageService` não expõe listagem.
+  - `openapi.json` regenerado: `DELETE /videos/{id}/upload` com 204/401/404/409 e `security: access-token` (+62 linhas). O plano pedia 204/404/409; o 401 entrou porque a regra de controllers exige documentar todo erro previsível e a rota é autenticada.
+  - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.8 — Worker de processamento (ffprobe + thumbnail)
 - **Status:** pending

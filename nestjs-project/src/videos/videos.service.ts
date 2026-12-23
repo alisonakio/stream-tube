@@ -222,6 +222,41 @@ export class VideosService {
   }
 
   /**
+   * Gives up an upload in progress: frees the parts in the storage, then
+   * deletes the draft. The storage goes first so a failure there leaves the
+   * row in place for a retry (or the stuck-state sweep).
+   */
+  async abortUpload(userId: string, publicId: string): Promise<void> {
+    const video = await this.findOwnedOrFail(userId, publicId);
+    if (video.processing_status !== VideoProcessingStatus.UPLOADING) {
+      throw new InvalidUploadStateException();
+    }
+
+    const uploadId = video.multipart_upload_id;
+    if (!uploadId) {
+      // initiateUpload never leaves an uploading video without an upload id
+      throw new Error(`Video ${video.id} is uploading without an upload id`);
+    }
+
+    try {
+      await this.storageService.abortMultipartUpload(
+        video.storage_key,
+        uploadId,
+      );
+    } catch (err) {
+      // Already gone: an earlier abort reached the storage but not the database
+      if (!isNoSuchUploadError(err)) throw err;
+    }
+
+    // Conditional: a concurrent complete may have moved the video on meanwhile
+    const { affected } = await this.videoRepository.delete({
+      id: video.id,
+      processing_status: VideoProcessingStatus.UPLOADING,
+    });
+    if (!affected) throw new InvalidUploadStateException();
+  }
+
+  /**
    * Completes the upload in the storage. `NoSuchUpload` with the object in
    * place means an earlier call completed it without reaching the database.
    */
