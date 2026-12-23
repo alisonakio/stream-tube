@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 7/12 completed
+**SIs:** 8/12 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -97,9 +97,22 @@
   - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.8 — Worker de processamento (ffprobe + thumbnail)
-- **Status:** pending
-- **Tests:** -
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 44 passing (32 unit `video.processor.spec`; 6 integração `ffmpeg.service`; 5 integração `video.processor`; 1 compilação `WorkerModule`)
+- **Observations:**
+  - Revisão: ffprobe/ffmpeg rodam com `-format_whitelist mov,matroska,jpeg_pipe`, para que uma playlist enviada (HLS etc.) não faça o worker buscar URLs internas. Contrapartida: formatos fora dessa lista (ex.: AVI) terminam `failed` com `PROBE_FAILED` após as tentativas, não `UNSUPPORTED_FORMAT`.
+  - `Dockerfile.dev` ganhou `ffmpeg` (Debian 12: ffmpeg/ffprobe 5.1.9 com libx264, libx265, libvpx-vp9 e libopus). A imagem foi reconstruída e o `nestjs-api` recriado; `docker compose exec nestjs-api ffprobe -version` responde.
+  - O serviço `video-worker` usa a mesma imagem e o mesmo volume do `nestjs-api` e roda `npm run start:worker` (`ts-node src/worker.ts`). Não usa `nest start --watch` porque o `deleteOutDir` do `nest-cli.json` apagaria o `dist/` compartilhado com a API. Também entrou `start:worker:prod` (`node dist/worker`). Validado: o serviço fica `running`, sem portas, e aparece no Redis como cliente `bull:<video-processing>`. Não tem hot-reload; depois de mudar código do worker, é preciso `docker compose restart video-worker`.
+  - O worker não usa `autoLoadEntities`. Ele lista `entities: [Video, Channel, User]` porque o `Video` referencia `Channel`, que referencia `User`. Com só `forFeature([Video])`, o TypeORM falharia ao montar a metadata. As factories de TypeORM e BullMQ do `WorkerModule` repetem as do `AppModule`; extrair um helper comum fica como tarefa separada.
+  - Allowlist (`src/worker/video-format.ts`): o ffprobe devolve o mesmo demuxer para uma família de formatos (`mov,mp4,…` e `matroska,webm`). Por isso o MP4 é separado do QuickTime pelo `major_brand` (`qt` é rejeitado) e o WebM é reconhecido pelos codecs. Um Matroska com VP8/VP9 + Opus/Vorbis é aceito como `webm`. Vídeo sem áudio é aceito (`audio_codec = null`). Vídeo sem stream de vídeo é rejeitado.
+  - O container real não é comparado com o `declared_mime_type`. Um WebM válido declarado como `video/mp4` vira `ready` com `container = webm`. O plano não pede essa checagem; fica para decidir quando as URLs de stream (SI-03.10) definirem o `Content-Type`.
+  - Falha final (`@OnWorkerEvent('failed')`): conta como última tentativa quando `attemptsMade >= opts.attempts`, porque o BullMQ incrementa `attemptsMade` antes de emitir o evento (conferido no código do BullMQ via context7). `ThumbnailFailedError` vira `THUMBNAIL_FAILED`; `ProbeFailedError` e qualquer outro erro inesperado (DB, presign) viram `PROBE_FAILED`. `UnrecoverableError` é ignorado no handler porque o `UNSUPPORTED_FORMAT` já foi gravado antes do throw. Se gravar a falha der erro, o handler só loga, sem relançar (contexto de evento); o vídeo fica em `processing` para a varredura do SI-03.11.
+  - Todas as escritas do processor são condicionadas a `processing_status = processing`. Vídeo inexistente ou fora de `processing` vira no-op (cobre o AC de reprocessar um `ready`).
+  - Duração desconhecida (`N/A`) grava `duration_seconds = null` e usa o frame 0. `bitrate` e `size_bytes` vêm do `format` do ffprobe (no MinIO, o `size` bate com o tamanho do objeto, conferido no teste).
+  - O ffprobe/ffmpeg rodam com timeout (60 s / 120 s, `SIGKILL`). Esses valores não estão no plano.
+  - Os fixtures de teste (MP4 H.264/AAC, WebM VP9/Opus, MKV HEVC/AAC; 320x240, 2 s) são gerados pelo ffmpeg em tempo de teste (`src/test/video-fixtures.ts`), então nenhum binário entra no git. As integrações chamam `processor.process()`/`onFailed()` direto, sem subir um worker BullMQ. O ciclo real fila → worker fica para o e2e do SI-03.12.
+  - `VideoFailureReason` ganhou `UNSUPPORTED_FORMAT`, `PROBE_FAILED` e `THUMBNAIL_FAILED` (coluna `varchar`, sem migration).
+  - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.9 — Endpoint GET /videos/:id (status e metadados)
 - **Status:** pending
