@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
-**Status:** completed
-**SIs:** 12/12 completed
+**Status:** in_progress
+**SIs:** 13/17 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -166,9 +166,15 @@
   - `tsc --noEmit` e o ESLint no arquivo novo passaram limpos.
 
 ### SI-03.13 (amendment of SI-03.8) — Worker exige container real igual ao declared_mime_type
-- **Status:** pending
-- **Tests:** —
-- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-07 Revision 2026-12-23.
+- **Status:** completed
+- **Tests:** 44 passing (38 unit `video.processor.spec`; 6 integração `video.processor`)
+- **Observations:**
+  - Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-07 Revision 2026-12-23.
+  - O mapeamento container → MIME (`mp4` → `video/mp4`, `webm` → `video/webm`) fica em `src/worker/video-format.ts` (`matchesDeclaredMimeType`), tipado contra `ALLOWED_VIDEO_MIME_TYPES` para não aceitar um MIME fora da lista. A checagem roda logo após a allowlist e antes de gravar metadados ou gerar thumbnail.
+  - O `buildVideo` do teste unitário passou a ter `declared_mime_type: 'video/mp4'` por padrão, e os casos WebM aceitos da allowlist agora declaram `video/webm`. Sem isso, os testes antigos cairiam na nova checagem.
+  - O teste de integração confirma também que o objeto mantém o Content-Type declarado (`video/mp4`), sem reescrita.
+  - Ao abrir o progress, o cabeçalho ainda dizia `completed` e `12/12`, apesar dos 5 SIs de emenda pendentes. Corrigido para `in_progress` e `13/17`.
+  - `tsc --noEmit` passou. ESLint nos 4 arquivos alterados passou depois do `--fix` de formatação no spec unitário. A suíte completa não foi rodada; fica para a verificação final.
 
 ### SI-03.14 (amendment of SI-03.6) — completeUpload com transição condicional e releitura quando não afeta linhas
 - **Status:** pending
