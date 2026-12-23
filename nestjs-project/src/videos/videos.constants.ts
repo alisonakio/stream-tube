@@ -36,3 +36,13 @@ export const PROCESS_VIDEO_JOB_ATTEMPTS = 3;
 
 /** First retry delay; BullMQ doubles it on each following attempt. */
 export const PROCESS_VIDEO_JOB_BACKOFF_MS = 1000;
+
+/** Options shared by every `process-video` publish; `jobId` is the video id. */
+export const PROCESS_VIDEO_JOB_OPTIONS = {
+  attempts: PROCESS_VIDEO_JOB_ATTEMPTS,
+  backoff: { type: 'exponential', delay: PROCESS_VIDEO_JOB_BACKOFF_MS },
+  removeOnComplete: true,
+} as const;
+
+/** Repeatable job that cleans up videos stuck in `uploading`/`processing`. */
+export const SWEEP_STUCK_VIDEOS_JOB = 'sweep-stuck-videos';

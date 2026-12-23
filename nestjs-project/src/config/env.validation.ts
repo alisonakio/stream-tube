@@ -31,4 +31,8 @@ export const envValidationSchema = Joi.object({
   REDIS_HOST: Joi.string().required(),
   REDIS_PORT: Joi.number().port().required(),
   QUEUE_PREFIX: Joi.string().default('bull'),
+  // Stuck-state sweep windows (see queue.config.ts)
+  VIDEO_UPLOAD_WINDOW_HOURS: Joi.number().integer().min(24).default(24),
+  // Must outlast every processing attempt (probe + ffmpeg timeouts, retries)
+  VIDEO_PROCESSING_WINDOW_MINUTES: Joi.number().integer().min(15).default(60),
 });

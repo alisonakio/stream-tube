@@ -26,3 +26,12 @@ export const FFPROBE_TIMEOUT_MS = 60_000;
 
 /** ffmpeg seeks and decodes a single frame. */
 export const FFMPEG_TIMEOUT_MS = 120_000;
+
+/** How often the stuck-state sweep runs. */
+export const SWEEP_INTERVAL_MS = 15 * 60_000;
+
+/** Most videos per status handled in one sweep; the next run takes the rest. */
+export const SWEEP_BATCH_SIZE = 100;
+
+/** Finished sweep jobs kept in Redis for inspection. */
+export const SWEEP_JOBS_KEPT = 10;

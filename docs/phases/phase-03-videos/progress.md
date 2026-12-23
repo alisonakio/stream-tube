@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 10/12 completed
+**SIs:** 11/12 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -141,9 +141,17 @@
   - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.11 — Varredura de estados travados
-- **Status:** pending
-- **Tests:** -
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 137 passing (6 integração novos `stuck-videos.sweeper`; 2 unit novos em `video.processor.spec` para o roteamento; 3 novos em `env.validation` para as janelas; demais suítes afetadas — `video.processor` unit/integração, `worker.module`, `videos.service` unit/integração — também passaram)
+- **Observations:**
+  - O `@Processor(video-processing)` consome todos os jobs da fila, então o job `sweep-stuck-videos` cai no `VideoProcessor`. Ele passou a receber `StuckVideosSweeper` e despacha por `job.name`. O `onFailed` ignora o job de varredura: sem isso, `markFailed(undefined)` montaria um `UPDATE` com `id` indefinido. Os specs do SI-03.8 (`video.processor.spec` e `.integration-spec`) ganharam o provider do sweeper como mock.
+  - O agendamento usa `upsertJobScheduler` (API de job schedulers do BullMQ 6, conferida no context7) em `onApplicationBootstrap` do próprio sweeper: a cada 15 min (`SWEEP_INTERVAL_MS`), lote de 100 vídeos por status (`SWEEP_BATCH_SIZE`), mantendo 10 jobs concluídos/falhos. Esses valores não estão no plano.
+  - Envs novas: `VIDEO_UPLOAD_WINDOW_HOURS` (default e mínimo 24) e `VIDEO_PROCESSING_WINDOW_MINUTES` (default 60, mínimo 15, para cobrir as 3 tentativas com timeouts de 60 s + 120 s). O plano não fixa os nomes nem a janela de processamento. Entraram no `.env.example`; não precisam ir para o `.env` porque têm default.
+  - As opções do job `process-video` foram extraídas para `PROCESS_VIDEO_JOB_OPTIONS` (`videos.constants.ts`), que o `VideosService.enqueueProcessing` e o sweeper usam. Antes elas ficavam inline no service.
+  - Job de processamento em `completed` com o vídeo ainda em `processing` é removido antes de republicar; sem isso, o `jobId` igual engoliria o novo `add`. Abort de multipart que falha com erro diferente de `NoSuchUpload` deixa o vídeo em `uploading` para a próxima varredura.
+  - Teste do job falho: um `Worker` manual (`autorun: false`, `getNextJob` + `moveToFailed`) põe o job no failed set, sem processor real.
+  - Aviso do pg (`client.query()` concorrente, deprecado no pg@9) aparece nas integrações do sweeper, do `videos.service` e do `video.processor`. Não quebra nada; vale uma tarefa separada.
+  - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.12 — Prova ponta a ponta (e2e)
 - **Status:** pending
