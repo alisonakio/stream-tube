@@ -3,8 +3,8 @@ kind: phase
 name: phase-03-videos
 test_specs_aware: true
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-22T21:19:31Z"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-22T21:19:31Z"
+  docs/phases/phase-03-videos/context.md: "2026-12-23T12:43:55Z"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T12:43:04Z"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-21T20:39:27Z"
 ---
 
@@ -398,6 +398,144 @@ Deliver upload e processamento de vídeos: serviço de armazenamento de arquivos
 
 ---
 
+### SI-03.13 (amendment of SI-03.8) — Worker exige container real igual ao declared_mime_type
+
+**Description:** Fecha a brecha em que um arquivo declarado com um tipo e enviado em outro container (ex.: WebM declarado `video/mp4`) chegava a `ready` e seria servido com o Content-Type errado.
+
+**Technical actions:**
+
+1. No `VideoProcessor`, depois do ffprobe e da checagem de allowlist, comparar o container detectado com `declared_mime_type` (`video/mp4` ↔ mp4, `video/webm` ↔ webm). Divergência → `failure_reason = UNSUPPORTED_FORMAT` + `UnrecoverableError` (sem retry); sem reescrever o Content-Type do objeto (per `phase-03-videos/TD-07` revision 2026-12-23, `phase-03-videos/TD-11`)
+
+**Tests:**
+
+| Artifact | Layer | Test file |
+|----------|-------|-----------|
+| `VideoProcessor` | Unit: container compatível segue; WebM declarado `video/mp4` e MP4 declarado `video/webm` → `UNSUPPORTED_FORMAT` com `UnrecoverableError` | `src/worker/video.processor.spec.ts` |
+| `VideoProcessor` | Integration: DB + MinIO reais — fixture WebM VP9/Opus gravada como `video/mp4` termina em `failed` | `src/worker/video.processor.integration-spec.ts` |
+
+**Dependencies:** SI-03.8 — `VideoProcessor` e allowlist
+
+**Acceptance criteria:**
+
+- Um WebM VP9/Opus válido, declarado `video/mp4`, termina em `failed` com `failure_reason = UNSUPPORTED_FORMAT`, sem novas tentativas
+- Um MP4 H.264/AAC declarado `video/mp4` continua chegando a `ready`
+- Um WebM declarado `video/webm` continua chegando a `ready`
+
+---
+
+### SI-03.14 (amendment of SI-03.6) — completeUpload com transição condicional e releitura quando não afeta linhas
+
+**Route:** POST /videos/:id/upload/complete
+**Test Specs:** see `nestjs-project/specs/videos-upload-complete-concurrency.plan.md`
+**Authorization:** Owner (per `### Authorization Matrix`)
+
+**Description:** Fecha a race entre `completeUpload` e `abortUpload`/sweeper sem apagar o objeto vivo quando um retry do cliente chega depois de outra chamada já ter feito a transição.
+
+**Technical actions:**
+
+1. Trocar os updates do `completeUpload` (`uploading → processing` e `uploading → failed` / `SIZE_MISMATCH`) por updates condicionais com filtro `{ id, processing_status: UPLOADING }`; no caminho de sucesso, limpar `failure_reason` (per `phase-03-videos/TD-10` revision 2026-12-23)
+2. Quando o update condicional afetar 0 linhas, reler o vídeo e decidir pelo estado atual (per `phase-03-videos/TD-10` revision 2026-12-23, segunda entrada):
+   - linha ausente (abort) ou `failed` (sweeper) → `deleteObject` do objeto completado e `InvalidUploadStateException`;
+   - `processing` → não apaga nada; republica o job (`jobId = videoId` deduplica) e responde `202`;
+   - `ready` → não apaga nada e lança `InvalidUploadStateException`.
+3. O job só é publicado depois de um update que afetou a linha, ou no ramo `processing` da releitura (per `phase-03-videos/TD-01`)
+
+**Tests:**
+
+| Artifact | Layer | Test file |
+|----------|-------|-----------|
+| `VideosService.completeUpload` | Unit: `affected === 0` com linha ausente / `failed` → delete + 409; com `processing` → sem delete, job republicado, 202; com `ready` → sem delete, 409; sucesso limpa `failure_reason` | `src/videos/videos.service.spec.ts` |
+| `VideosService.completeUpload` | Integration: DB + MinIO + Redis reais — abort concorrente remove a linha entre o complete do storage e o update → objeto apagado e 409; duas chamadas concorrentes → um único job e objeto preservado | `src/videos/videos.service.integration-spec.ts` |
+
+**Dependencies:** SI-03.6 — `completeUpload`; SI-03.7 — `abortUpload`; SI-03.11 — sweeper
+
+**Acceptance criteria:**
+
+- Se o vídeo é abortado (linha removida) entre a conclusão no storage e o update, a chamada retorna `409` com `error: "INVALID_UPLOAD_STATE"` e `videos/{public_id}` deixa de existir no bucket
+- Se o sweeper levou o vídeo a `failed` nesse intervalo, a chamada retorna `409` e o objeto é apagado
+- Duas chamadas concorrentes de `complete` do mesmo vídeo terminam com o vídeo em `processing`, um único job na fila, ambas com `202`, e o objeto preservado
+- Um `complete` repetido sobre um vídeo `ready` retorna `409` e o objeto continua no bucket
+- Um vídeo que conclui com sucesso fica com `failure_reason = null`
+
+---
+
+### SI-03.15 (amendment of SI-03.8 + SI-03.11) — Falha terminal apaga objeto e thumbnail
+
+**Description:** Evita que vídeos em `failed` deixem até 10 GiB órfãos no bucket sem nenhuma rotina que os limpe.
+
+**Technical actions:**
+
+1. Em toda transição para `failed` no worker (`UNSUPPORTED_FORMAT`, `PROBE_FAILED`, `THUMBNAIL_FAILED`), apagar `videos/<public_id>` e `thumbnails/<public_id>.jpg` se existirem, depois do update de status (per `phase-03-videos/TD-11` revision 2026-12-23, item 1)
+2. No sweeper, ao levar a `failed` (`UPLOAD_ABANDONED` com objeto já completo, `PROCESSING_TIMEOUT`), apagar o objeto e a thumbnail se existirem; `UPLOAD_ABANDONED` sem objeto continua só com `abortMultipartUpload` (per `phase-03-videos/TD-11` revision 2026-12-23, item 1)
+3. A limpeza tolera objeto ausente (idempotente) e não reverte o status se o delete falhar; o erro é logado
+4. No worker e no sweeper, só apagar quando o update condicional para `failed` tiver `affected > 0`. Com `affected === 0` outra chamada já mudou o status (ex.: `completeUpload` levou o vídeo a `processing`) e o objeto está vivo
+
+**Tests:**
+
+| Artifact | Layer | Test file |
+|----------|-------|-----------|
+| `VideoProcessor` | Unit: cada motivo de `failed` dispara a limpeza do objeto e da thumbnail; delete falhando não reverte o status; update com `affected === 0` não apaga nada | `src/worker/video.processor.spec.ts` |
+| `VideoProcessor` | Integration: DB + MinIO reais — `UNSUPPORTED_FORMAT` deixa o bucket sem `videos/{public_id}` | `src/worker/video.processor.integration-spec.ts` |
+| `StuckVideosSweeper` | Integration: DB + MinIO + Redis reais — `PROCESSING_TIMEOUT` e `UPLOAD_ABANDONED` com objeto completo apagam o objeto; vídeo que sai de `uploading` / `processing` antes do update da varredura mantém o objeto | `src/worker/stuck-videos.sweeper.integration-spec.ts` |
+
+**Dependencies:** SI-03.8 — worker; SI-03.11 — sweeper; SI-03.2 — `deleteObject`
+
+**Acceptance criteria:**
+
+- Um vídeo que termina em `failed` por `UNSUPPORTED_FORMAT`, `PROBE_FAILED` ou `THUMBNAIL_FAILED` não tem mais `videos/{public_id}` nem `thumbnails/{public_id}.jpg` no bucket
+- Um vídeo levado a `failed` pelo sweeper (`PROCESSING_TIMEOUT`, ou `UPLOAD_ABANDONED` com objeto completo) não tem mais o objeto no bucket
+- Repetir a limpeza sobre um vídeo já limpo não gera erro
+- Se o status muda entre a leitura e o update para `failed`, nem o worker nem o sweeper apagam o objeto
+
+---
+
+### SI-03.16 (amendment of SI-03.4) — initiateUpload aborta o multipart quando falha depois de criá-lo
+
+**Description:** Evita uploads multipart órfãos no storage quando `initiateUpload` falha depois de `createMultipartUpload`.
+
+**Technical actions:**
+
+1. No `catch` do `VideosService.initiateUpload`, se `multipart_upload_id` já foi definido, chamar `StorageService.abortMultipartUpload`. A limpeza fica num try/catch próprio: o erro da limpeza é logado e o erro original é sempre relançado (per `phase-03-videos/TD-11` revision 2026-12-23, item 2)
+
+**Tests:**
+
+| Artifact | Layer | Test file |
+|----------|-------|-----------|
+| `VideosService.initiateUpload` | Unit: falha depois de `createMultipartUpload` chama `abortMultipartUpload` e relança o erro original; falha no abort não mascara o erro original; falha antes do multipart não chama abort | `src/videos/videos.service.spec.ts` |
+
+**Dependencies:** SI-03.4 — `initiateUpload`; SI-03.2 — `abortMultipartUpload`
+
+**Acceptance criteria:**
+
+- Se o save do vídeo falha depois de `createMultipartUpload`, o upload multipart não aparece mais em `ListMultipartUploads` e o erro original chega ao chamador
+- Se o próprio `abortMultipartUpload` falha, o chamador recebe o erro original, não o da limpeza
+
+---
+
+### SI-03.17 (amendment of SI-03.11) — Sweeper pagina por keyset até esgotar
+
+**Description:** Impede que registros que o sweeper pula (job ainda pendente, abort falhando) monopolizem o lote e travem a varredura dos demais.
+
+**Technical actions:**
+
+1. Na `StuckVideosSweeper`, paginar cada consulta por keyset sobre `(updated_at, id)` até esgotar os candidatos, avançando o cursor também sobre os registros pulados (per `phase-03-videos/TD-11` revision 2026-12-23, item 3)
+2. Manter o índice (`processing_status`, `updated_at`) e acrescentar `id` como desempate na ordenação
+
+**Tests:**
+
+| Artifact | Layer | Test file |
+|----------|-------|-----------|
+| `StuckVideosSweeper` | Integration: DB + MinIO + Redis reais — com mais registros pulados que o tamanho do lote, os demais candidatos do mesmo status ainda são processados na mesma execução | `src/worker/stuck-videos.sweeper.integration-spec.ts` |
+
+**Dependencies:** SI-03.11 — sweeper
+
+**Acceptance criteria:**
+
+- Com lote de tamanho N, N vídeos `processing` antigos com job pendente e um `processing` mais novo (também além da janela) sem job, uma execução da varredura republica o job desse último
+- Rodar a varredura duas vezes seguidas continua produzindo o mesmo estado final
+
+---
+
 ## Technical Specifications
 
 ### Data Model
@@ -642,6 +780,13 @@ SI-03.1 (root — MinIO, Redis, config, BullMQ root)
         └── SI-03.7 — depends on SI-03.4 (abort needs a video in `uploading`)
 SI-03.12 — depends on SI-03.10 + SI-03.8 (end-to-end proof)
 SI-03.3 (root, independent — Video entity + public_id)
+
+Emendas da review 1 (todas sobre SIs concluídos; executar em ordem, pois compartilham arquivos):
+SI-03.13 — depends on SI-03.8
+SI-03.14 — depends on SI-03.6 + SI-03.7 + SI-03.11
+SI-03.15 — depends on SI-03.8 + SI-03.11 + SI-03.2
+SI-03.16 — depends on SI-03.4 + SI-03.2
+SI-03.17 — depends on SI-03.11
 ```
 
 ---
@@ -660,6 +805,11 @@ SI-03.3 (root, independent — Video entity + public_id)
 - [ ] SI-03.10 — Endpoints GET /videos/:id/stream-url e /download-url
 - [ ] SI-03.11 — Varredura de estados travados
 - [ ] SI-03.12 — Prova ponta a ponta (e2e)
+- [ ] SI-03.13 — Worker exige container real igual ao declared_mime_type
+- [ ] SI-03.14 — completeUpload com transição condicional
+- [ ] SI-03.15 — Falha terminal apaga objeto e thumbnail
+- [ ] SI-03.16 — initiateUpload aborta o multipart quando falha
+- [ ] SI-03.17 — Sweeper pagina por keyset até esgotar
 
 **Full test suites:**
 
