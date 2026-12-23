@@ -20,6 +20,9 @@ export enum VideoProcessingStatus {
 /** Why a video ended `failed`; stored in `failure_reason`. */
 export enum VideoFailureReason {
   SIZE_MISMATCH = 'SIZE_MISMATCH',
+  UNSUPPORTED_FORMAT = 'UNSUPPORTED_FORMAT',
+  PROBE_FAILED = 'PROBE_FAILED',
+  THUMBNAIL_FAILED = 'THUMBNAIL_FAILED',
 }
 
 export enum VideoPublicationStatus {

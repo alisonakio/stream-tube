@@ -17,6 +17,23 @@ services:
       minio-init:
         condition: service_completed_successfully
 
+  # Same image and codebase as nestjs-api, started from the worker entrypoint (no HTTP, no ports).
+  video-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    command: ["npm", "run", "start:worker"]
+    volumes:
+      - .:/home/node/app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
   db:
     image: postgres:17
     ports:
