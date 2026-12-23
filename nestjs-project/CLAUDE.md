@@ -42,7 +42,7 @@ Services:
 - `minio-init` — one-shot container that creates the bucket and exits
 - `mailpit` — SMTP `1025`, web UI `8025`
 
-The stack needs a `.env` copied from `.env.example` (Compose reads the `S3_*` values from it). `video-worker` does not watch files: restart it after changing code (`docker compose restart video-worker`).
+The stack needs a `.env` copied from `.env.example` (Compose reads the `S3_*` values from it). `video-worker` does not watch files: restart it after changing code (`docker compose restart video-worker`). On a fresh clone it keeps restarting until `npm install` has run.
 
 All verification and teardown commands run on the **host machine**:
 
@@ -192,6 +192,10 @@ File bytes go client → storage, never through the API. Limits: 10 GiB, `video/
 
 - Status changes are conditional updates on the current status; check `affected` before acting on the result.
 - Accepted formats: MP4 with H.264/AAC, WebM with VP8/VP9 and Opus/Vorbis (audio optional). The container must match the declared MIME type.
+- Each part URL is signed for the exact part size; the storage answers `403` to a PUT of any other size.
+- A video can also go from `uploading` straight to `failed` (size mismatch or abandoned upload). `failure_reason` is one of `SIZE_MISMATCH`, `UNSUPPORTED_FORMAT`, `PROBE_FAILED`, `THUMBNAIL_FAILED`, `UPLOAD_ABANDONED`, `PROCESSING_TIMEOUT`.
+- Domain error codes: `VIDEO_NOT_FOUND`, `VIDEO_NOT_READY`, `INVALID_UPLOAD_STATE`, `INVALID_UPLOAD_PARTS`, `UPLOAD_SIZE_MISMATCH`.
+- Resuming an upload relies on the client keeping the ETags and asking for URLs of the missing parts; there is no endpoint that lists uploaded parts.
 - A video that the worker or the sweeper marks `failed` has its object and thumbnail deleted. A size mismatch deletes the object on `complete`.
 
 ### Storage
@@ -203,6 +207,8 @@ Keys: `videos/<public_id>` and `thumbnails/<public_id>.jpg`. There are two S3 en
 - Queue `video-processing` (BullMQ on Redis). Job `process-video` `{ videoId }`, `jobId` = video id, 3 attempts with exponential backoff.
 - The worker probes the file, saves the metadata, generates the thumbnail and marks the video `ready`.
 - Job `sweep-stuck-videos` runs every 15 minutes: fails uploads older than `VIDEO_UPLOAD_WINDOW_HOURS` and handles videos in `processing` longer than `VIDEO_PROCESSING_WINDOW_MINUTES` (re-publishes a lost job, or fails the video if its job failed).
+- ffmpeg/ffprobe come from `Dockerfile.dev`.
+- Tunables (defaults): `S3_URL_TTL_SECONDS` 3600 (max 7 days), `QUEUE_PREFIX` `bull`, `VIDEO_UPLOAD_WINDOW_HOURS` 24, `VIDEO_PROCESSING_WINDOW_MINUTES` 60.
 - Tests must use a `QUEUE_PREFIX` of their own so `video-worker` does not consume their jobs.
 
 ## Code Conventions
