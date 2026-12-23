@@ -1,10 +1,8 @@
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Inject, Logger } from '@nestjs/common';
-import type { ConfigType } from '@nestjs/config';
+import { Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { type Job, UnrecoverableError } from 'bullmq';
 import { Repository } from 'typeorm';
-import storageConfig from '../config/storage.config';
 import { StorageService } from '../storage/storage.service';
 import {
   Video,
@@ -32,6 +30,7 @@ import {
   THUMBNAIL_MAX_POSITION_SECONDS,
   THUMBNAIL_MIN_DURATION_SECONDS,
   THUMBNAIL_POSITION_RATIO,
+  WORKER_PRESIGN_TTL_SECONDS,
 } from './worker.constants';
 import { ProbeFailedError, ThumbnailFailedError } from './worker.errors';
 
@@ -86,8 +85,6 @@ export class VideoProcessor extends WorkerHost {
     private readonly storageService: StorageService,
     private readonly ffmpegService: FfmpegService,
     private readonly stuckVideosSweeper: StuckVideosSweeper,
-    @Inject(storageConfig.KEY)
-    private readonly config: ConfigType<typeof storageConfig>,
   ) {
     super();
   }
@@ -116,7 +113,7 @@ export class VideoProcessor extends WorkerHost {
     // Internal endpoint: ffprobe/ffmpeg run inside the Compose network
     const url = await this.storageService.presignGet(video.storage_key, {
       public: false,
-      expiresIn: this.config.urlTtlSeconds,
+      expiresIn: WORKER_PRESIGN_TTL_SECONDS,
     });
 
     const probe = await this.probe(url);

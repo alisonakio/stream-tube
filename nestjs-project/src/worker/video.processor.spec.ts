@@ -1,7 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { type Job, UnrecoverableError } from 'bullmq';
-import storageConfig from '../config/storage.config';
 import { StorageService } from '../storage/storage.service';
 import {
   type Video,
@@ -18,12 +17,12 @@ import {
   isFinalAttempt,
   VideoProcessor,
 } from './video.processor';
+import { WORKER_PRESIGN_TTL_SECONDS } from './worker.constants';
 import { ProbeFailedError, ThumbnailFailedError } from './worker.errors';
 
 const VIDEO_ID = '9b2f7c1e-3a4d-4e5f-8a6b-7c8d9e0f1a2b';
 const PUBLIC_ID = 'aB3dE5fG7hJ';
 const SIGNED_URL = 'http://minio:9000/bucket/videos/aB3dE5fG7hJ?X-Amz=sig';
-const URL_TTL_SECONDS = 1800;
 
 function buildVideo(overrides: Partial<Video> = {}): Video {
   return {
@@ -122,10 +121,6 @@ describe('VideoProcessor', () => {
         { provide: StorageService, useValue: storageService },
         { provide: FfmpegService, useValue: ffmpegService },
         { provide: StuckVideosSweeper, useValue: stuckVideosSweeper },
-        {
-          provide: storageConfig.KEY,
-          useValue: { urlTtlSeconds: URL_TTL_SECONDS },
-        },
       ],
     }).compile();
     processor = module.get(VideoProcessor);
@@ -146,7 +141,7 @@ describe('VideoProcessor', () => {
 
       expect(storageService.presignGet).toHaveBeenCalledWith(
         `videos/${PUBLIC_ID}`,
-        { public: false, expiresIn: URL_TTL_SECONDS },
+        { public: false, expiresIn: WORKER_PRESIGN_TTL_SECONDS },
       );
       expect(ffmpegService.probe).toHaveBeenCalledWith(SIGNED_URL);
       expect(ffmpegService.extractFrame).toHaveBeenCalledWith(
