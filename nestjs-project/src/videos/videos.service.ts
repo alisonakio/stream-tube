@@ -229,9 +229,16 @@ export class VideosService {
       throw new Error(`Video ${video.id} has no object after completion`);
     }
 
+    const stillUploading = {
+      id: video.id,
+      processing_status: VideoProcessingStatus.UPLOADING,
+    };
+
     if (object.contentLength !== Number(video.declared_size_bytes)) {
       await this.storageService.deleteObject(video.storage_key);
-      await this.videoRepository.update(video.id, {
+      // Conditional: an abort or the sweep may have moved the video on. The
+      // object is gone either way, so the size error stands
+      await this.videoRepository.update(stillUploading, {
         processing_status: VideoProcessingStatus.FAILED,
         failure_reason: VideoFailureReason.SIZE_MISMATCH,
         multipart_upload_id: null,
@@ -239,14 +246,55 @@ export class VideosService {
       throw new UploadSizeMismatchException();
     }
 
-    await this.videoRepository.update(video.id, {
+    const { affected } = await this.videoRepository.update(stillUploading, {
       processing_status: VideoProcessingStatus.PROCESSING,
+      failure_reason: null,
       multipart_upload_id: null,
     });
+    if (!affected) {
+      await this.settleLostTransition(video);
+      return accepted;
+    }
+
     // Only after the update: a failed publish is recovered by a repeat call
     await enqueueProcessVideo(this.processingQueue, video.id);
 
     return accepted;
+  }
+
+  /**
+   * Another call moved the video out of `uploading` between the storage
+   * completion and our update. Decides by the current row: a concurrent
+   * complete (`processing`) keeps the object and re-publishes the job; an
+   * abort (row gone) or the sweep (`failed`) leaves the object orphaned, so
+   * it is deleted; a `ready` video keeps its object untouched.
+   */
+  private async settleLostTransition(video: Video): Promise<void> {
+    const current = await this.videoRepository.findOne({
+      where: { id: video.id },
+    });
+
+    if (current?.processing_status === VideoProcessingStatus.PROCESSING) {
+      await enqueueProcessVideo(this.processingQueue, video.id);
+      return;
+    }
+
+    if (
+      !current ||
+      current.processing_status === VideoProcessingStatus.FAILED
+    ) {
+      await this.storageService.deleteObject(video.storage_key);
+      throw new InvalidUploadStateException();
+    }
+
+    if (current.processing_status === VideoProcessingStatus.READY) {
+      throw new InvalidUploadStateException();
+    }
+
+    // The update is guarded by `uploading`, so it cannot have missed one
+    throw new Error(
+      `Video ${video.id} is still uploading after a guarded update missed it`,
+    );
   }
 
   /**

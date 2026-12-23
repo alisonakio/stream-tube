@@ -20,6 +20,7 @@ import {
   VideoProcessingStatus,
   VideoPublicationStatus,
 } from './entities/video.entity';
+import { InvalidUploadStateException } from './exceptions/video.exceptions';
 import { PROCESS_VIDEO_JOB, VIDEO_PROCESSING_QUEUE } from './videos.constants';
 import { VideosModule } from './videos.module';
 import type { ProcessVideoJobData } from './video-processing.queue';
@@ -252,6 +253,72 @@ describe('VideosService (integration)', () => {
 
       const counts = await processingQueue.getJobCounts('wait');
       expect(counts.wait).toBe(1);
+    });
+
+    async function uploadSinglePart(): Promise<{
+      userId: string;
+      publicId: string;
+      row: Video;
+      parts: { partNumber: number; etag: string }[];
+    }> {
+      const { user } = await createUserWithChannel();
+      const { id: publicId } = await videosService.initiateUpload(
+        user.id,
+        smallDto,
+      );
+      const {
+        parts: [{ url }],
+      } = await videosService.signUploadParts(user.id, publicId, [1]);
+      const put = await putSignedUrl(url, PART_BYTES);
+      expect(put.status).toBe(200);
+      const row = await videoRepository.findOneByOrFail({
+        public_id: publicId,
+      });
+      storedObjects.push(row.storage_key);
+      return {
+        userId: user.id,
+        publicId,
+        row,
+        parts: [{ partNumber: 1, etag: put.etag! }],
+      };
+    }
+
+    it('deletes the completed object and rejects when an abort removes the row in between', async () => {
+      const { userId, publicId, row, parts } = await uploadSinglePart();
+      jest
+        .spyOn(storageService, 'completeMultipartUpload')
+        .mockImplementationOnce(async (key, uploadId, parts) => {
+          // The once-implementation is already used up: this reaches the real one
+          await storageService.completeMultipartUpload(key, uploadId, parts);
+          // A concurrent DELETE /videos/:id/upload lands right here
+          await videoRepository.delete({ id: row.id });
+        });
+
+      await expect(
+        videosService.completeUpload(userId, publicId, parts),
+      ).rejects.toBeInstanceOf(InvalidUploadStateException);
+
+      expect(await storageService.headObject(row.storage_key)).toBeNull();
+      expect(await processingQueue.getJob(row.id)).toBeUndefined();
+    });
+
+    it('keeps the object and a single job when two calls complete concurrently', async () => {
+      const { userId, publicId, row, parts } = await uploadSinglePart();
+
+      const results = await Promise.all([
+        videosService.completeUpload(userId, publicId, parts),
+        videosService.completeUpload(userId, publicId, parts),
+      ]);
+
+      for (const result of results) {
+        expect(result.processing_status).toBe(VideoProcessingStatus.PROCESSING);
+      }
+      const updated = await videoRepository.findOneByOrFail({ id: row.id });
+      expect(updated.processing_status).toBe(VideoProcessingStatus.PROCESSING);
+      const counts = await processingQueue.getJobCounts('wait');
+      expect(counts.wait).toBe(1);
+      const object = await storageService.headObject(row.storage_key);
+      expect(object?.contentLength).toBe(PART_BYTES.length);
     });
   });
 });
