@@ -76,6 +76,20 @@ describe('envValidationSchema — storage and queue keys', () => {
     expect(value.S3_URL_TTL_SECONDS).toBe(3600);
     expect(value.QUEUE_PREFIX).toBe('bull');
   });
+
+  it('should accept S3_URL_TTL_SECONDS up to 7 days', () => {
+    const { error } = validate({ S3_URL_TTL_SECONDS: '604800' });
+    expect(error).toBeUndefined();
+  });
+
+  it.each(['604801', '1209600', '0', '-1', '1.5'])(
+    'should reject S3_URL_TTL_SECONDS=%s',
+    (ttl) => {
+      const { error } = validate({ S3_URL_TTL_SECONDS: ttl });
+      expect(error).toBeDefined();
+      expect(error!.message).toContain('S3_URL_TTL_SECONDS');
+    },
+  );
 });
 
 describe('envValidationSchema — stuck-state sweep windows', () => {

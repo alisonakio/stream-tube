@@ -27,7 +27,12 @@ export const envValidationSchema = Joi.object({
   S3_ACCESS_KEY: Joi.string().required(),
   S3_SECRET_KEY: Joi.string().required(),
   S3_BUCKET: Joi.string().required(),
-  S3_URL_TTL_SECONDS: Joi.number().integer().positive().default(3600),
+  // Playback/download URLs. SigV4 only signs URLs that expire within 7 days
+  S3_URL_TTL_SECONDS: Joi.number()
+    .integer()
+    .positive()
+    .max(604_800)
+    .default(3600),
   REDIS_HOST: Joi.string().required(),
   REDIS_PORT: Joi.number().port().required(),
   QUEUE_PREFIX: Joi.string().default('bull'),

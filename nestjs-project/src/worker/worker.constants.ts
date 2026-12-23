@@ -27,6 +27,13 @@ export const FFPROBE_TIMEOUT_MS = 60_000;
 /** ffmpeg seeks and decodes a single frame. */
 export const FFMPEG_TIMEOUT_MS = 120_000;
 
+/**
+ * Expiry of the internal URL ffprobe/ffmpeg read the upload from. Each
+ * attempt signs its own, so it only has to outlast one probe plus one frame
+ * extraction; it does not follow `S3_URL_TTL_SECONDS`, which is for playback.
+ */
+export const WORKER_PRESIGN_TTL_SECONDS = 900;
+
 /** How often the stuck-state sweep runs. */
 export const SWEEP_INTERVAL_MS = 15 * 60_000;
 
