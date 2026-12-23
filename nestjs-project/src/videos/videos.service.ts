@@ -1,16 +1,19 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { Repository } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
 import { isPgUniqueViolationOnColumn } from '../common/database/pg-errors';
+import storageConfig from '../config/storage.config';
 import { isNoSuchUploadError } from '../storage/storage.errors';
 import { type CompletedPart, StorageService } from '../storage/storage.service';
 import type { CompleteUploadResponseDto } from './dto/complete-upload.dto';
 import type { CreateVideoDto } from './dto/create-video.dto';
 import type { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import type { PartUrlsResponseDto } from './dto/part-urls.dto';
+import type { PlaybackUrlResponseDto } from './dto/playback-url-response.dto';
 import {
   Video,
   VideoFailureReason,
@@ -22,6 +25,7 @@ import {
   PartNumberOutOfRangeException,
   UploadSizeMismatchException,
   VideoNotFoundException,
+  VideoNotReadyException,
 } from './exceptions/video.exceptions';
 import { generatePublicId } from './public-id.util';
 import {
@@ -52,6 +56,29 @@ export function computePartCount(sizeBytes: number): number {
   return Math.ceil(sizeBytes / UPLOAD_PART_SIZE_BYTES);
 }
 
+/**
+ * `attachment` Content-Disposition carrying the original file name (RFC 6266):
+ * an ASCII `filename` fallback for old clients plus the exact name, UTF-8 and
+ * percent-encoded, in `filename*`.
+ */
+export function buildAttachmentDisposition(filename: string): string {
+  const fallback = filename
+    .normalize('NFKD')
+    // Drop the combining marks NFKD split off (é → e)
+    .replace(/[\u0300-\u036f]/g, '')
+    // Quotes and backslashes would end or escape the quoted-string
+    .replace(/["\\]/g, '')
+    // Path separators, control and remaining non-ASCII characters
+    .replace(/[^\x20-\x7e]|\//g, '_')
+    .trim();
+  // RFC 5987 attr-char excludes ' ( ) *, which encodeURIComponent leaves as is
+  const encoded = encodeURIComponent(filename).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${fallback || 'video'}"; filename*=UTF-8''${encoded}`;
+}
+
 /** Payload of the `process-video` job. */
 export interface ProcessVideoJobData {
   videoId: string;
@@ -68,6 +95,8 @@ export class VideosService {
     private readonly storageService: StorageService,
     @InjectQueue(VIDEO_PROCESSING_QUEUE)
     private readonly processingQueue: Queue<ProcessVideoJobData>,
+    @Inject(storageConfig.KEY)
+    private readonly storageOptions: ConfigType<typeof storageConfig>,
   ) {}
 
   /**
@@ -254,6 +283,54 @@ export class VideosService {
       processing_status: VideoProcessingStatus.UPLOADING,
     });
     if (!affected) throw new InvalidUploadStateException();
+  }
+
+  /** Short-lived URL to play the original through HTTP Range requests. */
+  async getStreamUrl(
+    userId: string,
+    publicId: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    const video = await this.findReadyOrFail(userId, publicId);
+    return this.presignPlayback(video.storage_key);
+  }
+
+  /** Short-lived URL that downloads the original under its upload name. */
+  async getDownloadUrl(
+    userId: string,
+    publicId: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    const video = await this.findReadyOrFail(userId, publicId);
+    return this.presignPlayback(
+      video.storage_key,
+      buildAttachmentDisposition(video.original_filename),
+    );
+  }
+
+  private async findReadyOrFail(
+    userId: string,
+    publicId: string,
+  ): Promise<Video> {
+    const video = await this.findOwnedOrFail(userId, publicId);
+    if (video.processing_status !== VideoProcessingStatus.READY) {
+      throw new VideoNotReadyException();
+    }
+    return video;
+  }
+
+  /** Presigns a GET on the public endpoint; the bytes skip the API. */
+  private async presignPlayback(
+    key: string,
+    contentDisposition?: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    const expiresIn = this.storageOptions.urlTtlSeconds;
+    // Taken before signing so the reported expiry never outlives the URL
+    const expiresAt = new Date(Date.now() + expiresIn * 1000);
+    const url = await this.storageService.presignGet(key, {
+      public: true,
+      contentDisposition,
+      expiresIn,
+    });
+    return { url, expires_at: expiresAt.toISOString() };
   }
 
   /**

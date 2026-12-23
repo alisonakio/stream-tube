@@ -556,6 +556,144 @@
         ]
       }
     },
+    "/videos/{id}/stream-url": {
+      "get": {
+        "description": "Returns a short-lived presigned GET on the video's original file. The storage answers HTTP Range requests (206 Partial Content), so players can seek without the bytes going through the API.",
+        "operationId": "VideosController_getStreamUrl",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The video's public id",
+            "schema": {
+              "example": "aB3dE5gH7jK",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Presigned streaming URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackUrlResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "VIDEO_NOT_FOUND: unknown id or the caller is not the owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "VIDEO_NOT_READY: the video has not finished processing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Get a streaming URL",
+        "tags": [
+          "videos"
+        ]
+      }
+    },
+    "/videos/{id}/download-url": {
+      "get": {
+        "description": "Returns a short-lived presigned GET that downloads the original file as an attachment under its upload name (Content-Disposition with an ASCII filename and a UTF-8 filename*).",
+        "operationId": "VideosController_getDownloadUrl",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "The video's public id",
+            "schema": {
+              "example": "aB3dE5gH7jK",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Presigned download URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackUrlResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "VIDEO_NOT_FOUND: unknown id or the caller is not the owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "VIDEO_NOT_READY: the video has not finished processing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Get a download URL",
+        "tags": [
+          "videos"
+        ]
+      }
+    },
     "/videos/{id}/upload/part-urls": {
       "post": {
         "description": "Returns one presigned URL per requested part. The client PUTs each part straight to the storage and keeps the returned ETag for POST /videos/:id/upload/complete.",
@@ -1001,6 +1139,25 @@
           "size_bytes",
           "created_at",
           "updated_at"
+        ]
+      },
+      "PlaybackUrlResponseDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Presigned GET on the storage. The bytes go straight from the storage to the client.",
+            "example": "http://localhost:9000/streamtube/videos/aB3dE5gH7jK?X-Amz-Algorithm=AWS4-HMAC-SHA256&..."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the storage stops accepting the URL (ISO-8601)",
+            "example": "2026-12-22T22:00:00.000Z"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
         ]
       },
       "PartUrlsDto": {

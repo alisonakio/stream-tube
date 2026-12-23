@@ -27,6 +27,7 @@ import {
 import { CreateVideoDto } from './dto/create-video.dto';
 import { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import { PartUrlsDto, PartUrlsResponseDto } from './dto/part-urls.dto';
+import { PlaybackUrlResponseDto } from './dto/playback-url-response.dto';
 import { VideoResponseDto } from './dto/video-response.dto';
 import { VideosService } from './videos.service';
 
@@ -100,6 +101,84 @@ export class VideosController {
   ): Promise<VideoResponseDto> {
     const video = await this.videosService.findOwnedOrFail(user.sub, id);
     return VideoResponseDto.fromEntity(video);
+  }
+
+  @Get(':id/stream-url')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Get a streaming URL',
+    description:
+      "Returns a short-lived presigned GET on the video's original file. The storage answers HTTP Range requests (206 Partial Content), so players can seek without the bytes going through the API.",
+  })
+  @ApiParam({
+    name: 'id',
+    description: "The video's public id",
+    example: 'aB3dE5gH7jK',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Presigned streaming URL',
+    type: PlaybackUrlResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'VIDEO_NOT_FOUND: unknown id or the caller is not the owner',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'VIDEO_NOT_READY: the video has not finished processing',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async getStreamUrl(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    return this.videosService.getStreamUrl(user.sub, id);
+  }
+
+  @Get(':id/download-url')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Get a download URL',
+    description:
+      'Returns a short-lived presigned GET that downloads the original file as an attachment under its upload name (Content-Disposition with an ASCII filename and a UTF-8 filename*).',
+  })
+  @ApiParam({
+    name: 'id',
+    description: "The video's public id",
+    example: 'aB3dE5gH7jK',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Presigned download URL',
+    type: PlaybackUrlResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'VIDEO_NOT_FOUND: unknown id or the caller is not the owner',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'VIDEO_NOT_READY: the video has not finished processing',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async getDownloadUrl(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    return this.videosService.getDownloadUrl(user.sub, id);
   }
 
   @Post(':id/upload/part-urls')

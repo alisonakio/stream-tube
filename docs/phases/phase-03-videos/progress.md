@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 9/12 completed
+**SIs:** 10/12 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -126,9 +126,19 @@
   - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.10 — Endpoints GET /videos/:id/stream-url e /download-url
-- **Status:** pending
-- **Tests:** -
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 81 passing (68 unit `videos.service.spec`, dos quais 17 novos de `getStreamUrl`/`getDownloadUrl`/`buildAttachmentDisposition`; 2 compilação `VideosModule`; 6 integração `videos.service`; 5 e2e `videos-playback-urls`). `videos-get.e2e-spec` (3) e `swagger.e2e-spec` (6) também passaram
+- **Observations:**
+  - O TTL vem de `storageConfig.urlTtlSeconds` (`S3_URL_TTL_SECONDS`), injetado no `VideosService`. O `VideosModule` passou a importar `ConfigModule.forFeature(storageConfig)`; sem isso o `videos.module.spec` (que usa `ConfigModule.forRoot()` sem `load`) não resolve o token.
+  - `expires_at` é calculado antes de assinar (`Date.now() + TTL`), para nunca passar da validade real da URL.
+  - `Content-Disposition` montado em `buildAttachmentDisposition` (exportada de `videos.service.ts`, no mesmo padrão de `deriveTitle`). Fallback ASCII: NFKD sem marcas combinantes, sem aspas e barras invertidas, `/`, controles e não-ASCII viram `_`; vazio vira `video`. `filename*` usa `encodeURIComponent` e também codifica `' ( ) *`, que o RFC 5987 deixa fora de `attr-char`. Ex.: `Minhas "férias".mp4` → `filename="Minhas ferias.mp4"; filename*=UTF-8''Minhas%20%22f%C3%A9rias%22.mp4`.
+  - A rota de stream não sobrescreve `Content-Type`: o MinIO devolve o tipo gravado no objeto. A pendência do SI-03.8 (container real vs `declared_mime_type`) continua em aberto.
+  - Resposta documentada com `PlaybackUrlResponseDto` (`@ApiProperty`). As duas rotas têm 200/401/404/409 no `openapi.json` (regenerado, +157 linhas). O 401 entrou pela regra de controllers, como nos SIs anteriores.
+  - Novo helper `src/test/signed-get.ts` (`getSignedUrl`), irmão do `signed-put.ts`: GET em URL assinada para o host público, conectando em `S3_ENDPOINT` com header `Host`. Devolve status, headers e corpo.
+  - E2E: o objeto é gravado direto no MinIO (`putObject`) e a linha vai para `ready` sem worker; o multipart aberto pelo `POST /videos` é abortado no setup. O teste de expiração sobe uma segunda app com `overrideProvider(storageConfig.KEY)` (TTL 1 s) e espera `expires_at` + 1,5 s, porque a assinatura tem granularidade de segundo. O storage responde `403`.
+  - Durante a execução, 1 falha no unitário: o fixture `buildVideo` não tinha `original_filename`. Corrigido no fixture (1 tentativa).
+  - Não consultei o context7: o SI só reaproveita `StorageService.presignGet` (já existente, com `ResponseContentDisposition`) e APIs do Nest já usadas no projeto.
+  - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.11 — Varredura de estados travados
 - **Status:** pending
