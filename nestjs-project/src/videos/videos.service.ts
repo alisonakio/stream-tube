@@ -8,7 +8,11 @@ import { ChannelsService } from '../channels/channels.service';
 import { isPgUniqueViolationOnColumn } from '../common/database/pg-errors';
 import storageConfig from '../config/storage.config';
 import { isNoSuchUploadError } from '../storage/storage.errors';
-import { type CompletedPart, StorageService } from '../storage/storage.service';
+import {
+  type CompletedPart,
+  type ObjectMetadata,
+  StorageService,
+} from '../storage/storage.service';
 import type { CompleteUploadResponseDto } from './dto/complete-upload.dto';
 import type { CreateVideoDto } from './dto/create-video.dto';
 import type { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
@@ -29,8 +33,10 @@ import {
 } from './exceptions/video.exceptions';
 import { generatePublicId } from './public-id.util';
 import {
-  PROCESS_VIDEO_JOB,
-  PROCESS_VIDEO_JOB_OPTIONS,
+  enqueueProcessVideo,
+  type ProcessVideoJobData,
+} from './video-processing.queue';
+import {
   PUBLIC_ID_MAX_ATTEMPTS,
   PUBLIC_ID_PATTERN,
   UPLOAD_PART_SIZE_BYTES,
@@ -78,9 +84,19 @@ export function buildAttachmentDisposition(filename: string): string {
   return `attachment; filename="${fallback || 'video'}"; filename*=UTF-8''${encoded}`;
 }
 
-/** Payload of the `process-video` job. */
-export interface ProcessVideoJobData {
-  videoId: string;
+/**
+ * The multipart upload id of a video that must still be `uploading`; any
+ * other status means the upload is no longer open.
+ */
+function requireUploadingUploadId(video: Video): string {
+  if (video.processing_status !== VideoProcessingStatus.UPLOADING) {
+    throw new InvalidUploadStateException();
+  }
+  if (!video.multipart_upload_id) {
+    // initiateUpload never leaves an uploading video without an upload id
+    throw new Error(`Video ${video.id} is uploading without an upload id`);
+  }
+  return video.multipart_upload_id;
 }
 
 @Injectable()
@@ -161,15 +177,7 @@ export class VideosService {
     partNumbers: number[],
   ): Promise<PartUrlsResponseDto> {
     const video = await this.findOwnedOrFail(userId, publicId);
-    if (video.processing_status !== VideoProcessingStatus.UPLOADING) {
-      throw new InvalidUploadStateException();
-    }
-
-    const uploadId = video.multipart_upload_id;
-    if (!uploadId) {
-      // initiateUpload never leaves an uploading video without an upload id
-      throw new Error(`Video ${video.id} is uploading without an upload id`);
-    }
+    const uploadId = requireUploadingUploadId(video);
 
     const partCount = computePartCount(Number(video.declared_size_bytes));
     if (partNumbers.some((n) => n > partCount)) {
@@ -208,22 +216,14 @@ export class VideosService {
     };
 
     if (video.processing_status === VideoProcessingStatus.PROCESSING) {
-      await this.enqueueProcessing(video.id);
+      await enqueueProcessVideo(this.processingQueue, video.id);
       return accepted;
     }
-    if (video.processing_status !== VideoProcessingStatus.UPLOADING) {
-      throw new InvalidUploadStateException();
-    }
+    const uploadId = requireUploadingUploadId(video);
 
-    const uploadId = video.multipart_upload_id;
-    if (!uploadId) {
-      // initiateUpload never leaves an uploading video without an upload id
-      throw new Error(`Video ${video.id} is uploading without an upload id`);
-    }
-
-    await this.closeMultipartUpload(video.storage_key, uploadId, parts);
-
-    const object = await this.storageService.headObject(video.storage_key);
+    const object =
+      (await this.closeMultipartUpload(video.storage_key, uploadId, parts)) ??
+      (await this.storageService.headObject(video.storage_key));
     if (!object) {
       // A completed multipart upload always leaves the object behind
       throw new Error(`Video ${video.id} has no object after completion`);
@@ -244,7 +244,7 @@ export class VideosService {
       multipart_upload_id: null,
     });
     // Only after the update: a failed publish is recovered by a repeat call
-    await this.enqueueProcessing(video.id);
+    await enqueueProcessVideo(this.processingQueue, video.id);
 
     return accepted;
   }
@@ -256,15 +256,7 @@ export class VideosService {
    */
   async abortUpload(userId: string, publicId: string): Promise<void> {
     const video = await this.findOwnedOrFail(userId, publicId);
-    if (video.processing_status !== VideoProcessingStatus.UPLOADING) {
-      throw new InvalidUploadStateException();
-    }
-
-    const uploadId = video.multipart_upload_id;
-    if (!uploadId) {
-      // initiateUpload never leaves an uploading video without an upload id
-      throw new Error(`Video ${video.id} is uploading without an upload id`);
-    }
+    const uploadId = requireUploadingUploadId(video);
 
     try {
       await this.storageService.abortMultipartUpload(
@@ -334,35 +326,28 @@ export class VideosService {
 
   /**
    * Completes the upload in the storage. `NoSuchUpload` with the object in
-   * place means an earlier call completed it without reaching the database.
+   * place means an earlier call completed it without reaching the database;
+   * the object metadata read to tell so is returned (otherwise `null`), so
+   * the caller does not read it again.
    */
   private async closeMultipartUpload(
     key: string,
     uploadId: string,
     parts: CompletedPart[],
-  ): Promise<void> {
+  ): Promise<ObjectMetadata | null> {
     try {
       await this.storageService.completeMultipartUpload(key, uploadId, parts);
+      return null;
     } catch (err) {
-      if (
-        isNoSuchUploadError(err) &&
-        (await this.storageService.headObject(key))
-      ) {
-        return;
+      if (isNoSuchUploadError(err)) {
+        const existing = await this.storageService.headObject(key);
+        if (existing) return existing;
       }
       this.logger.warn(
         `Storage rejected completing ${key}: ${err instanceof Error ? err.name : String(err)}`,
       );
       throw new InvalidUploadPartsException();
     }
-  }
-
-  private async enqueueProcessing(videoId: string): Promise<void> {
-    await this.processingQueue.add(
-      PROCESS_VIDEO_JOB,
-      { videoId },
-      { ...PROCESS_VIDEO_JOB_OPTIONS, jobId: videoId },
-    );
   }
 
   private async insertDraft(

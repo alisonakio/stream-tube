@@ -28,11 +28,6 @@ export interface ProbeResult {
   streams: ProbeStream[];
 }
 
-interface RunResult {
-  stdout: Buffer;
-  stderr: string;
-}
-
 /**
  * Thin wrapper over the ffprobe/ffmpeg binaries. Both read straight from a
  * presigned URL, so the storage serves only the byte ranges they ask for
@@ -41,7 +36,7 @@ interface RunResult {
 @Injectable()
 export class FfmpegService {
   async probe(url: string): Promise<ProbeResult> {
-    const { stdout } = await this.run(
+    const stdout = await this.run(
       'ffprobe',
       [
         '-v',
@@ -62,7 +57,7 @@ export class FfmpegService {
 
   /** One JPEG frame, `THUMBNAIL_WIDTH_PX` wide with the aspect ratio kept. */
   async extractFrame(url: string, atSeconds: number): Promise<Buffer> {
-    const { stdout } = await this.run(
+    const stdout = await this.run(
       'ffmpeg',
       [
         '-v',
@@ -97,7 +92,7 @@ export class FfmpegService {
     command: string,
     args: string[],
     timeoutMs: number,
-  ): Promise<RunResult> {
+  ): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, {
         timeout: timeoutMs,
@@ -109,15 +104,15 @@ export class FfmpegService {
       child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
       child.on('error', reject);
       child.on('close', (code, signal) => {
+        if (code === 0) {
+          resolve(Buffer.concat(stdout));
+          return;
+        }
         // ffmpeg echoes its input: keep the URL signature out of errors and logs
         const errorOutput = Buffer.concat(stderr)
           .toString('utf8')
           .replace(/\?X-Amz-[^\s:]+/g, '?<signed>')
           .trim();
-        if (code === 0) {
-          resolve({ stdout: Buffer.concat(stdout), stderr: errorOutput });
-          return;
-        }
         reject(
           new Error(
             `${command} exited with ${signal ?? `code ${code}`}: ${errorOutput}`,

@@ -1,16 +1,15 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource, Repository } from 'typeorm';
 import { AppModule } from '../src/app.module';
-import { AuthService } from '../src/auth/auth.service';
+import { configureApp } from '../src/app.setup';
 import { Channel } from '../src/channels/entities/channel.entity';
-import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
-import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
 import { StorageService } from '../src/storage/storage.service';
 import { cleanAllTables } from '../src/test/create-test-data-source';
+import { registerConfirmAndLogin } from '../src/test/e2e-auth';
 import { User } from '../src/users/entities/user.entity';
 import { Video } from '../src/videos/entities/video.entity';
 
@@ -41,17 +40,7 @@ describe('videos-create', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        forbidNonWhitelisted: true,
-        transform: true,
-      }),
-    );
-    app.useGlobalFilters(
-      new DomainExceptionFilter(),
-      new ValidationExceptionFilter(),
-    );
+    configureApp(app);
     await app.init();
 
     dataSource = moduleFixture.get(DataSource);
@@ -67,35 +56,8 @@ describe('videos-create', () => {
   beforeEach(async () => {
     await cleanAllTables(dataSource);
     throttlerStorage.storage.clear();
-    accessToken = await registerConfirmAndLogin(EMAIL, PASSWORD);
+    accessToken = await registerConfirmAndLogin(app, EMAIL, PASSWORD);
   });
-
-  async function registerConfirmAndLogin(
-    email: string,
-    password: string,
-  ): Promise<string> {
-    const mailService = app.get(AuthService)['mailService'];
-    let confirmationToken = '';
-    jest
-      .spyOn(mailService, 'sendConfirmationEmail')
-      .mockImplementationOnce((_e: string, _n: string, t: string) => {
-        confirmationToken = t;
-        return Promise.resolve();
-      });
-    await request(app.getHttpServer())
-      .post('/auth/register')
-      .send({ email, password })
-      .expect(201);
-    await request(app.getHttpServer())
-      .get('/auth/confirm-email')
-      .query({ token: confirmationToken })
-      .expect(204);
-    const res = await request(app.getHttpServer())
-      .post('/auth/login')
-      .send({ email, password })
-      .expect(200);
-    return bodyOf(res).access_token as string;
-  }
 
   // 1. Iniciar upload e criar rascunho
 

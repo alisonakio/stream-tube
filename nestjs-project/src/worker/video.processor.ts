@@ -15,7 +15,7 @@ import {
   SWEEP_STUCK_VIDEOS_JOB,
   VIDEO_PROCESSING_QUEUE,
 } from '../videos/videos.constants';
-import type { ProcessVideoJobData } from '../videos/videos.service';
+import type { ProcessVideoJobData } from '../videos/video-processing.queue';
 import { FfmpegService, type ProbeResult } from './ffmpeg.service';
 import { StuckVideosSweeper } from './stuck-videos.sweeper';
 import { type AcceptedFormat, matchAllowedFormat } from './video-format';
@@ -45,11 +45,8 @@ export function computeThumbnailPosition(
   );
 }
 
-/** Whether BullMQ will not retry this job anymore. */
-export function isFinalAttempt(job: Job, error: Error): boolean {
-  if (error instanceof UnrecoverableError) {
-    return true;
-  }
+/** Whether BullMQ will not retry this job anymore after a retryable error. */
+export function isFinalAttempt(job: Job): boolean {
   // The 'failed' event fires after attemptsMade already counts this attempt
   return job.attemptsMade >= (job.opts.attempts ?? 1);
 }
@@ -149,16 +146,14 @@ export class VideoProcessor extends WorkerHost {
     job: Job<ProcessVideoJobData> | undefined,
     error: Error,
   ): Promise<void> {
-    // Sweep jobs carry no video; the next scheduled run simply retries
+    // Sweep jobs carry no video; the next scheduled run simply retries.
+    // Format rejections (UnrecoverableError) already stored their reason.
     if (
       !job ||
       job.name === SWEEP_STUCK_VIDEOS_JOB ||
-      !isFinalAttempt(job, error)
+      error instanceof UnrecoverableError ||
+      !isFinalAttempt(job)
     ) {
-      return;
-    }
-    // Format rejections already stored their reason before throwing
-    if (error instanceof UnrecoverableError) {
       return;
     }
     const reason =

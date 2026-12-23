@@ -9,7 +9,7 @@ import {
   VideoFailureReason,
   VideoProcessingStatus,
 } from '../videos/entities/video.entity';
-import type { ProcessVideoJobData } from '../videos/videos.service';
+import type { ProcessVideoJobData } from '../videos/video-processing.queue';
 import { SWEEP_STUCK_VIDEOS_JOB } from '../videos/videos.constants';
 import { FfmpegService, type ProbeResult } from './ffmpeg.service';
 import { StuckVideosSweeper } from './stuck-videos.sweeper';
@@ -426,6 +426,6 @@ describe('isFinalAttempt', () => {
   it('treats a job without attempts option as single-attempt', () => {
     const job = { attemptsMade: 1, opts: {} } as Job;
 
-    expect(isFinalAttempt(job, new Error('x'))).toBe(true);
+    expect(isFinalAttempt(job)).toBe(true);
   });
 });

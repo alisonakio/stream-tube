@@ -2,19 +2,18 @@
 // Set before AppModule builds its config: queue.config reads process.env.
 process.env.QUEUE_PREFIX = 'test-e2e';
 
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource, Repository } from 'typeorm';
 import { AppModule } from '../src/app.module';
-import { AuthService } from '../src/auth/auth.service';
-import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
-import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
+import { configureApp } from '../src/app.setup';
 import storageConfig from '../src/config/storage.config';
 import { StorageService } from '../src/storage/storage.service';
 import { cleanAllTables } from '../src/test/create-test-data-source';
+import { registerConfirmAndLogin } from '../src/test/e2e-auth';
 import { getSignedUrl } from '../src/test/signed-get';
 import {
   Video,
@@ -42,17 +41,7 @@ async function createApp(
   const moduleFixture = await builder.compile();
 
   const app = moduleFixture.createNestApplication<INestApplication<App>>();
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
-  app.useGlobalFilters(
-    new DomainExceptionFilter(),
-    new ValidationExceptionFilter(),
-  );
+  configureApp(app);
   await app.init();
   return app;
 }
@@ -82,8 +71,8 @@ describe('videos-playback-urls', () => {
   beforeEach(async () => {
     await cleanAllTables(dataSource);
     throttlerStorage.storage.clear();
-    ownerToken = await registerConfirmAndLogin(OWNER_EMAIL, PASSWORD);
-    otherToken = await registerConfirmAndLogin(OTHER_EMAIL, PASSWORD);
+    ownerToken = await registerConfirmAndLogin(app, OWNER_EMAIL, PASSWORD);
+    otherToken = await registerConfirmAndLogin(app, OTHER_EMAIL, PASSWORD);
     video = await createReadyVideo();
   });
 
@@ -100,33 +89,6 @@ describe('videos-playback-urls', () => {
       await storageService.deleteObject(row.storage_key);
     }
   });
-
-  async function registerConfirmAndLogin(
-    email: string,
-    password: string,
-  ): Promise<string> {
-    const mailService = app.get(AuthService)['mailService'];
-    let confirmationToken = '';
-    jest
-      .spyOn(mailService, 'sendConfirmationEmail')
-      .mockImplementationOnce((_e: string, _n: string, t: string) => {
-        confirmationToken = t;
-        return Promise.resolve();
-      });
-    await request(app.getHttpServer())
-      .post('/auth/register')
-      .send({ email, password })
-      .expect(201);
-    await request(app.getHttpServer())
-      .get('/auth/confirm-email')
-      .query({ token: confirmationToken })
-      .expect(204);
-    const res = await request(app.getHttpServer())
-      .post('/auth/login')
-      .send({ email, password })
-      .expect(200);
-    return bodyOf(res).access_token as string;
-  }
 
   /**
    * The owner's video with its object written straight to MinIO and the row

@@ -13,8 +13,15 @@ export const VIDEO_STORAGE_KEY_PREFIX = 'videos/';
 
 export const PUBLIC_ID_MAX_ATTEMPTS = 5;
 
+/** Characters of a video public id: base62 (0-9, A-Z, a-z). */
+export const PUBLIC_ID_ALPHABET =
+  '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+export const PUBLIC_ID_LENGTH = 11;
+
 /** Shape of a video public id; anything else is answered as not found. */
-export const PUBLIC_ID_PATTERN = /^[0-9A-Za-z]{11}$/;
+export const PUBLIC_ID_PATTERN = new RegExp(
+  `^[0-9A-Za-z]{${PUBLIC_ID_LENGTH}}$`,
+);
 
 /** Most part URLs signed in one request. */
 export const MAX_PART_NUMBERS_PER_REQUEST = 100;
