@@ -10,7 +10,9 @@ import {
   VideoProcessingStatus,
 } from '../videos/entities/video.entity';
 import type { ProcessVideoJobData } from '../videos/videos.service';
+import { SWEEP_STUCK_VIDEOS_JOB } from '../videos/videos.constants';
 import { FfmpegService, type ProbeResult } from './ffmpeg.service';
+import { StuckVideosSweeper } from './stuck-videos.sweeper';
 import {
   computeThumbnailPosition,
   isFinalAttempt,
@@ -96,6 +98,7 @@ describe('VideoProcessor', () => {
     probe: jest.fn(),
     extractFrame: jest.fn(),
   };
+  const stuckVideosSweeper = { sweep: jest.fn() };
   const frame = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
 
   beforeEach(async () => {
@@ -113,6 +116,7 @@ describe('VideoProcessor', () => {
         { provide: getRepositoryToken(VideoEntity), useValue: videoRepository },
         { provide: StorageService, useValue: storageService },
         { provide: FfmpegService, useValue: ffmpegService },
+        { provide: StuckVideosSweeper, useValue: stuckVideosSweeper },
         {
           provide: storageConfig.KEY,
           useValue: { urlTtlSeconds: URL_TTL_SECONDS },
@@ -123,6 +127,15 @@ describe('VideoProcessor', () => {
   });
 
   describe('process', () => {
+    it('should hand a sweep-stuck-videos job to the sweeper without touching any video', async () => {
+      await processor.process(
+        buildJob({ name: SWEEP_STUCK_VIDEOS_JOB, data: undefined }),
+      );
+
+      expect(stuckVideosSweeper.sweep).toHaveBeenCalledTimes(1);
+      expect(videoRepository.findOneBy).not.toHaveBeenCalled();
+    });
+
     it('probes and extracts the frame from an internal signed URL', async () => {
       await processor.process(buildJob());
 
@@ -323,6 +336,20 @@ describe('VideoProcessor', () => {
   });
 
   describe('onFailed', () => {
+    it('should ignore a failed sweep-stuck-videos job', async () => {
+      await processor.onFailed(
+        buildJob({
+          name: SWEEP_STUCK_VIDEOS_JOB,
+          data: undefined,
+          attemptsMade: 1,
+          opts: {},
+        }),
+        new Error('redis down'),
+      );
+
+      expect(videoRepository.update).not.toHaveBeenCalled();
+    });
+
     it.each([
       [
         'ProbeFailedError',

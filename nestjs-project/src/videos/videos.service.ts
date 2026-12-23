@@ -30,8 +30,7 @@ import {
 import { generatePublicId } from './public-id.util';
 import {
   PROCESS_VIDEO_JOB,
-  PROCESS_VIDEO_JOB_ATTEMPTS,
-  PROCESS_VIDEO_JOB_BACKOFF_MS,
+  PROCESS_VIDEO_JOB_OPTIONS,
   PUBLIC_ID_MAX_ATTEMPTS,
   PUBLIC_ID_PATTERN,
   UPLOAD_PART_SIZE_BYTES,
@@ -362,12 +361,7 @@ export class VideosService {
     await this.processingQueue.add(
       PROCESS_VIDEO_JOB,
       { videoId },
-      {
-        jobId: videoId,
-        attempts: PROCESS_VIDEO_JOB_ATTEMPTS,
-        backoff: { type: 'exponential', delay: PROCESS_VIDEO_JOB_BACKOFF_MS },
-        removeOnComplete: true,
-      },
+      { ...PROCESS_VIDEO_JOB_OPTIONS, jobId: videoId },
     );
   }
 

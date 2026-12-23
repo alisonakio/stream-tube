@@ -11,9 +11,13 @@ import {
   VideoFailureReason,
   VideoProcessingStatus,
 } from '../videos/entities/video.entity';
-import { VIDEO_PROCESSING_QUEUE } from '../videos/videos.constants';
+import {
+  SWEEP_STUCK_VIDEOS_JOB,
+  VIDEO_PROCESSING_QUEUE,
+} from '../videos/videos.constants';
 import type { ProcessVideoJobData } from '../videos/videos.service';
 import { FfmpegService, type ProbeResult } from './ffmpeg.service';
+import { StuckVideosSweeper } from './stuck-videos.sweeper';
 import { type AcceptedFormat, matchAllowedFormat } from './video-format';
 import {
   THUMBNAIL_CONTENT_TYPE,
@@ -65,7 +69,8 @@ function parseInteger(value: string | undefined): string | null {
 /**
  * Consumes `process-video` jobs: probes the upload straight from the storage,
  * checks it against the format allowlist, stores its metadata and generates
- * the thumbnail, leaving the video `ready` or `failed`.
+ * the thumbnail, leaving the video `ready` or `failed`. `sweep-stuck-videos`
+ * jobs go to the sweeper.
  */
 @Processor(VIDEO_PROCESSING_QUEUE)
 export class VideoProcessor extends WorkerHost {
@@ -76,6 +81,7 @@ export class VideoProcessor extends WorkerHost {
     private readonly videoRepository: Repository<Video>,
     private readonly storageService: StorageService,
     private readonly ffmpegService: FfmpegService,
+    private readonly stuckVideosSweeper: StuckVideosSweeper,
     @Inject(storageConfig.KEY)
     private readonly config: ConfigType<typeof storageConfig>,
   ) {
@@ -83,6 +89,11 @@ export class VideoProcessor extends WorkerHost {
   }
 
   async process(job: Job<ProcessVideoJobData>): Promise<void> {
+    // One worker per queue: the sweep's repeatable job shares this consumer
+    if (job.name === SWEEP_STUCK_VIDEOS_JOB) {
+      await this.stuckVideosSweeper.sweep();
+      return;
+    }
     const video = await this.videoRepository.findOneBy({
       id: job.data.videoId,
     });
@@ -138,7 +149,12 @@ export class VideoProcessor extends WorkerHost {
     job: Job<ProcessVideoJobData> | undefined,
     error: Error,
   ): Promise<void> {
-    if (!job || !isFinalAttempt(job, error)) {
+    // Sweep jobs carry no video; the next scheduled run simply retries
+    if (
+      !job ||
+      job.name === SWEEP_STUCK_VIDEOS_JOB ||
+      !isFinalAttempt(job, error)
+    ) {
       return;
     }
     // Format rejections already stored their reason before throwing

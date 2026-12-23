@@ -26,6 +26,7 @@ import {
 import { generatePublicId } from '../videos/public-id.util';
 import type { ProcessVideoJobData } from '../videos/videos.service';
 import { FfmpegService } from './ffmpeg.service';
+import { StuckVideosSweeper } from './stuck-videos.sweeper';
 import { VideoProcessor } from './video.processor';
 import { THUMBNAIL_WIDTH_PX } from './worker.constants';
 
@@ -58,7 +59,12 @@ describe('VideoProcessor (integration)', () => {
         TypeOrmModule.forFeature([Video]),
         StorageModule,
       ],
-      providers: [FfmpegService, VideoProcessor],
+      providers: [
+        FfmpegService,
+        VideoProcessor,
+        // The sweep has its own integration suite; no queue is needed here
+        { provide: StuckVideosSweeper, useValue: { sweep: jest.fn() } },
+      ],
     }).compile();
 
     dataSource = module.get(DataSource);

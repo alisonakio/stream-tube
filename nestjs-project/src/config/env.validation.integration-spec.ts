@@ -77,3 +77,25 @@ describe('envValidationSchema — storage and queue keys', () => {
     expect(value.QUEUE_PREFIX).toBe('bull');
   });
 });
+
+describe('envValidationSchema — stuck-state sweep windows', () => {
+  it('should default the upload window to 24h and the processing window to 60 min', () => {
+    const { value } = validate({}) as {
+      value: {
+        VIDEO_UPLOAD_WINDOW_HOURS: number;
+        VIDEO_PROCESSING_WINDOW_MINUTES: number;
+      };
+    };
+    expect(value.VIDEO_UPLOAD_WINDOW_HOURS).toBe(24);
+    expect(value.VIDEO_PROCESSING_WINDOW_MINUTES).toBe(60);
+  });
+
+  it.each([
+    ['VIDEO_UPLOAD_WINDOW_HOURS', '23'],
+    ['VIDEO_PROCESSING_WINDOW_MINUTES', '14'],
+  ])('should reject %s below its minimum', (key, value) => {
+    const { error } = validate({ [key]: value });
+    expect(error).toBeDefined();
+    expect(error!.message).toContain(key);
+  });
+});

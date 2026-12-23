@@ -12,6 +12,7 @@ import { User } from '../users/entities/user.entity';
 import { Video } from '../videos/entities/video.entity';
 import { VIDEO_PROCESSING_QUEUE } from '../videos/videos.constants';
 import { FfmpegService } from './ffmpeg.service';
+import { StuckVideosSweeper } from './stuck-videos.sweeper';
 import { VideoProcessor } from './video.processor';
 
 /**
@@ -51,6 +52,6 @@ import { VideoProcessor } from './video.processor';
     TypeOrmModule.forFeature([Video]),
     StorageModule,
   ],
-  providers: [FfmpegService, VideoProcessor],
+  providers: [FfmpegService, StuckVideosSweeper, VideoProcessor],
 })
 export class WorkerModule {}
