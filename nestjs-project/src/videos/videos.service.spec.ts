@@ -325,6 +325,25 @@ describe('VideosService', () => {
         expect(videoRepository.delete).toHaveBeenCalledWith('video-uuid');
         loggerError.mockRestore();
       });
+
+      it('should rethrow the original error when deleting the draft also fails', async () => {
+        const loggerError = jest
+          .spyOn(Logger.prototype, 'error')
+          .mockImplementation(() => undefined);
+        storageService.abortMultipartUpload.mockResolvedValueOnce(undefined);
+        videoRepository.delete.mockRejectedValueOnce(
+          new Error('delete failed'),
+        );
+
+        await expect(service.initiateUpload(USER_ID, buildDto())).rejects.toBe(
+          saveFailure,
+        );
+
+        expect(loggerError).toHaveBeenCalledWith(
+          expect.stringContaining('Failed to delete orphaned draft video'),
+        );
+        loggerError.mockRestore();
+      });
     });
 
     it('should not abort when it fails before opening the multipart upload', async () => {
