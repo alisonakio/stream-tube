@@ -3,7 +3,12 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { QueryFailedError } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
-import { type CompletedPart, StorageService } from '../storage/storage.service';
+import storageConfig from '../config/storage.config';
+import {
+  type CompletedPart,
+  type PresignGetOptions,
+  StorageService,
+} from '../storage/storage.service';
 import type { CreateVideoDto } from './dto/create-video.dto';
 import {
   Video,
@@ -17,6 +22,7 @@ import {
   PartNumberOutOfRangeException,
   UploadSizeMismatchException,
   VideoNotFoundException,
+  VideoNotReadyException,
 } from './exceptions/video.exceptions';
 import {
   PROCESS_VIDEO_JOB,
@@ -25,11 +31,17 @@ import {
   UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
   VIDEO_PROCESSING_QUEUE,
 } from './videos.constants';
-import { computePartCount, deriveTitle, VideosService } from './videos.service';
+import {
+  buildAttachmentDisposition,
+  computePartCount,
+  deriveTitle,
+  VideosService,
+} from './videos.service';
 
 const USER_ID = 'user-1';
 const CHANNEL_ID = 'channel-1';
 const UPLOAD_ID = 'upload-123';
+const URL_TTL_SECONDS = 900;
 
 function uniqueViolation(column: string): QueryFailedError {
   const err = new QueryFailedError('INSERT', [], new Error('duplicate key'));
@@ -49,6 +61,7 @@ function buildVideo(overrides: Partial<Video> = {}): Video {
     public_id: PUBLIC_ID,
     channel_id: CHANNEL_ID,
     storage_key: STORAGE_KEY,
+    original_filename: 'clip.mp4',
     multipart_upload_id: UPLOAD_ID,
     // 50 MiB → 4 parts of 16 MiB
     declared_size_bytes: '52428800',
@@ -114,6 +127,37 @@ describe('computePartCount', () => {
   });
 });
 
+describe('buildAttachmentDisposition', () => {
+  it('should keep a plain ASCII name in both parameters', () => {
+    expect(buildAttachmentDisposition('clip.mp4')).toBe(
+      `attachment; filename="clip.mp4"; filename*=UTF-8''clip.mp4`,
+    );
+  });
+
+  it('should strip quotes and accents from the fallback and percent-encode filename*', () => {
+    expect(buildAttachmentDisposition('Minhas "férias".mp4')).toBe(
+      `attachment; filename="Minhas ferias.mp4"; filename*=UTF-8''Minhas%20%22f%C3%A9rias%22.mp4`,
+    );
+  });
+
+  it('should keep slashes, backslashes and control characters out of the fallback', () => {
+    const header = buildAttachmentDisposition('a/b\\c\u0007d.mp4');
+    const fallback = /filename="([^"]*)"/.exec(header)?.[1];
+
+    expect(fallback).toBe('a_bc_d.mp4');
+  });
+
+  it('should percent-encode the characters RFC 5987 leaves out of attr-char', () => {
+    expect(buildAttachmentDisposition("it's (final)*.mp4")).toContain(
+      `filename*=UTF-8''it%27s%20%28final%29%2A.mp4`,
+    );
+  });
+
+  it('should fall back to a generic name when nothing ASCII is left', () => {
+    expect(buildAttachmentDisposition('""')).toContain('filename="video"');
+  });
+});
+
 describe('VideosService', () => {
   let service: VideosService;
   const videoRepository = {
@@ -137,6 +181,7 @@ describe('VideosService', () => {
     headObject: jest.fn(),
     deleteObject: jest.fn(),
     abortMultipartUpload: jest.fn<Promise<void>, [string, string]>(),
+    presignGet: jest.fn<Promise<string>, [string, PresignGetOptions]>(),
   };
   const processingQueue = { add: jest.fn() };
 
@@ -162,6 +207,10 @@ describe('VideosService', () => {
         {
           provide: getQueueToken(VIDEO_PROCESSING_QUEUE),
           useValue: processingQueue,
+        },
+        {
+          provide: storageConfig.KEY,
+          useValue: { urlTtlSeconds: URL_TTL_SECONDS },
         },
       ],
     }).compile();
@@ -652,6 +701,99 @@ describe('VideosService', () => {
         'without an upload id',
       );
       expect(videoRepository.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe.each([
+    [
+      'getStreamUrl',
+      (svc: VideosService) => svc.getStreamUrl(USER_ID, PUBLIC_ID),
+    ],
+    [
+      'getDownloadUrl',
+      (svc: VideosService) => svc.getDownloadUrl(USER_ID, PUBLIC_ID),
+    ],
+  ])('%s', (_name, call) => {
+    it.each([
+      VideoProcessingStatus.UPLOADING,
+      VideoProcessingStatus.PROCESSING,
+      VideoProcessingStatus.FAILED,
+    ])(
+      'should throw VideoNotReadyException for a %s video without signing',
+      async (status) => {
+        videoRepository.findOne.mockResolvedValue(
+          buildVideo({ processing_status: status }),
+        );
+
+        await expect(call(service)).rejects.toThrow(VideoNotReadyException);
+        expect(storageService.presignGet).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should throw VideoNotFoundException when the caller does not own the video', async () => {
+      videoRepository.findOne.mockResolvedValue(null);
+
+      await expect(call(service)).rejects.toThrow(VideoNotFoundException);
+      expect(storageService.presignGet).not.toHaveBeenCalled();
+    });
+
+    it('should report an expiry one TTL after signing, on the public endpoint', async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-22T12:00:00.000Z') });
+      try {
+        videoRepository.findOne.mockResolvedValue(
+          buildVideo({ processing_status: VideoProcessingStatus.READY }),
+        );
+        storageService.presignGet.mockResolvedValue('https://storage.test/get');
+
+        const result = await call(service);
+
+        expect(result).toEqual({
+          url: 'https://storage.test/get',
+          expires_at: '2026-12-22T12:15:00.000Z',
+        });
+        expect(storageService.presignGet).toHaveBeenCalledWith(
+          STORAGE_KEY,
+          expect.objectContaining({ public: true, expiresIn: URL_TTL_SECONDS }),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
+
+  describe('getStreamUrl', () => {
+    it('should sign without a Content-Disposition override', async () => {
+      videoRepository.findOne.mockResolvedValue(
+        buildVideo({
+          processing_status: VideoProcessingStatus.READY,
+          original_filename: 'Minhas "férias".mp4',
+        }),
+      );
+      storageService.presignGet.mockResolvedValue('https://storage.test/get');
+
+      await service.getStreamUrl(USER_ID, PUBLIC_ID);
+
+      const [, options] = storageService.presignGet.mock.calls[0];
+      expect(options.contentDisposition).toBeUndefined();
+    });
+  });
+
+  describe('getDownloadUrl', () => {
+    it('should sign an attachment disposition with the original file name', async () => {
+      videoRepository.findOne.mockResolvedValue(
+        buildVideo({
+          processing_status: VideoProcessingStatus.READY,
+          original_filename: 'Minhas "férias".mp4',
+        }),
+      );
+      storageService.presignGet.mockResolvedValue('https://storage.test/get');
+
+      await service.getDownloadUrl(USER_ID, PUBLIC_ID);
+
+      const [, options] = storageService.presignGet.mock.calls[0];
+      expect(options.contentDisposition).toBe(
+        `attachment; filename="Minhas ferias.mp4"; filename*=UTF-8''Minhas%20%22f%C3%A9rias%22.mp4`,
+      );
     });
   });
 });
