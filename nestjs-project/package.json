@@ -27,7 +27,7 @@
     "migration:generate": "npm run typeorm -- migration:generate -d src/database/data-source.ts",
     "migration:create": "npm run typeorm -- migration:create",
     "seed": "ts-node --compiler-options '{\"module\":\"CommonJS\"}' src/database/seeds/seed.ts",
-    "openapi:export": "ts-node -r tsconfig-paths/register src/openapi-export.ts"
+    "openapi:export": "nest build -p tsconfig.openapi.json && node dist-openapi/openapi-export.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1196.0",

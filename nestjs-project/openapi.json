@@ -7,7 +7,14 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -81,7 +88,16 @@
       "get": {
         "description": "Validates the confirmation token and marks the user's email as confirmed.",
         "operationId": "AuthController_confirmEmail",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "204": {
             "description": "Email confirmed successfully"
@@ -954,31 +970,119 @@
     "schemas": {
       "RegisterDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
       },
       "ResendConfirmationDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          }
+        },
+        "required": [
+          "email"
+        ]
       },
       "LoginDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
       },
       "RefreshTokenDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "refresh_token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "refresh_token"
+        ]
       },
       "ForgotPasswordDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          }
+        },
+        "required": [
+          "email"
+        ]
       },
       "ResetPasswordDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "new_password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "token",
+          "new_password"
+        ]
       },
       "CreateVideoDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "Original file name, e.g. `Minhas férias.mp4`. Becomes the draft title. 1 to 255 Unicode code points, without control characters.",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "size_bytes": {
+            "type": "number",
+            "description": "File size in bytes (up to 10 GiB).",
+            "minimum": 1,
+            "maximum": 10737418240
+          },
+          "mime_type": {
+            "type": "string",
+            "description": "File MIME type: `video/mp4` or `video/webm`.",
+            "enum": [
+              "video/mp4",
+              "video/webm"
+            ]
+          }
+        },
+        "required": [
+          "filename",
+          "size_bytes",
+          "mime_type"
+        ]
       },
       "InitiateUploadResponseDto": {
         "type": "object",
@@ -993,13 +1097,13 @@
             "example": "Minhas férias"
           },
           "processing_status": {
-            "type": "string",
             "enum": [
               "uploading",
               "processing",
               "ready",
               "failed"
             ],
+            "type": "string",
             "example": "uploading"
           },
           "publication_status": {
@@ -1047,13 +1151,13 @@
             "example": null
           },
           "processing_status": {
-            "type": "string",
             "enum": [
               "uploading",
               "processing",
               "ready",
               "failed"
             ],
+            "type": "string",
             "example": "ready"
           },
           "publication_status": {
@@ -1162,7 +1266,20 @@
       },
       "PartUrlsDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "part_numbers": {
+            "description": "Part numbers to sign (1-based, at most `part_count`).",
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 1
+            }
+          }
+        },
+        "required": [
+          "part_numbers"
+        ]
       },
       "PartUrlDto": {
         "type": "object",
@@ -1202,9 +1319,39 @@
           "expires_in"
         ]
       },
+      "UploadedPartDto": {
+        "type": "object",
+        "properties": {
+          "part_number": {
+            "type": "number",
+            "description": "Part number the ETag belongs to (1-based).",
+            "minimum": 1
+          },
+          "etag": {
+            "type": "string",
+            "description": "ETag the storage returned for the part's PUT."
+          }
+        },
+        "required": [
+          "part_number",
+          "etag"
+        ]
+      },
       "CompleteUploadDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "parts": {
+            "description": "Every uploaded part with its ETag, in ascending `part_number` order.",
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadedPartDto"
+            }
+          }
+        },
+        "required": [
+          "parts"
+        ]
       },
       "CompleteUploadResponseDto": {
         "type": "object",
