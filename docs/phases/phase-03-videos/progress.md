@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 15/17 completed
+**SIs:** 16/17 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -204,9 +204,16 @@
   - `tsc --noEmit` passou; ESLint limpo nos 6 arquivos alterados depois de um ajuste de formatação no sweeper. A suíte completa não foi rodada; fica para a verificação final.
 
 ### SI-03.16 (amendment of SI-03.4) — initiateUpload aborta o multipart quando falha depois de criá-lo
-- **Status:** pending
-- **Tests:** —
-- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (item 2).
+- **Status:** completed
+- **Tests:** 77 passing (`videos.service.spec`, dos quais 3 novos de `initiateUpload`)
+- **Observations:**
+  - Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (item 2).
+  - Preflight: `stat -c` não existe no macOS; as mtimes foram lidas com `stat -f %m`. Nenhuma spec ficou STALE (maior diferença 422 s). O SI-03.16 não tem `**Test Specs:**`.
+  - A limpeza fica num método privado (`abortOrphanedUpload`), chamado no `catch` antes da compensação que já existia (apagar o rascunho). Falha no abort é logada com `logger.error` (só o `name` do erro) e o erro original é relançado.
+  - O `delete` do rascunho no mesmo `catch` não tem try/catch próprio: se ele falhar, o erro dele substitui o original. Isso já existia no SI-03.4 e o plano só cobre o abort; fica como tarefa separada.
+  - Não há teste de integração com `ListMultipartUploads` (o AC menciona isso, mas a tabela de testes do SI lista só o unitário). O abort em si já é coberto pelas integrações do `StorageService`.
+  - Não consultei o context7: o SI só reaproveita `StorageService.abortMultipartUpload` e o `Logger` do Nest, já usados no projeto.
+  - `tsc --noEmit` passou; ESLint limpo nos 2 arquivos depois do `--fix` de formatação no spec. A suíte completa não foi rodada; fica para a verificação final.
 
 ### SI-03.17 (amendment of SI-03.11) — Sweeper pagina por keyset até esgotar
 - **Status:** pending
