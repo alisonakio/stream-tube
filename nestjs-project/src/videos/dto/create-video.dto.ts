@@ -1,4 +1,5 @@
-import { IsIn, IsInt, IsString, Length, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsString, Max, Min } from 'class-validator';
+import { IsVideoFilename } from '../validators/is-video-filename.validator';
 import {
   ALLOWED_VIDEO_MIME_TYPES,
   MAX_VIDEO_SIZE_BYTES,
@@ -6,9 +7,9 @@ import {
 } from '../videos.constants';
 
 export class CreateVideoDto {
-  /** Original file name, e.g. `Minhas férias.mp4`. Becomes the draft title. */
+  /** Original file name, e.g. `Minhas férias.mp4`. Becomes the draft title. 1 to 255 Unicode code points, without control characters. */
   @IsString()
-  @Length(1, VIDEO_FILENAME_MAX_LENGTH)
+  @IsVideoFilename(VIDEO_FILENAME_MAX_LENGTH)
   filename: string;
 
   /** File size in bytes (up to 10 GiB). */
