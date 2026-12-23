@@ -21,3 +21,18 @@ export const MAX_PART_NUMBERS_PER_REQUEST = 100;
 
 /** Lifetime of a presigned UploadPart URL: one 16 MiB part per URL. */
 export const UPLOAD_PART_URL_EXPIRES_IN_SECONDS = 3600;
+
+/** S3 limit on parts in one multipart upload. */
+export const MAX_UPLOAD_PARTS = 10_000;
+
+/** BullMQ queue the worker consumes; the name is also the injection token. */
+export const VIDEO_PROCESSING_QUEUE = 'video-processing';
+
+/** Job that probes the uploaded file and extracts its thumbnail. */
+export const PROCESS_VIDEO_JOB = 'process-video';
+
+/** Tries per processing job before it lands in the failed set. */
+export const PROCESS_VIDEO_JOB_ATTEMPTS = 3;
+
+/** First retry delay; BullMQ doubles it on each following attempt. */
+export const PROCESS_VIDEO_JOB_BACKOFF_MS = 1000;

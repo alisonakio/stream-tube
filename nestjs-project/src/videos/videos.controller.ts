@@ -18,6 +18,10 @@ import {
 import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
+import {
+  CompleteUploadDto,
+  CompleteUploadResponseDto,
+} from './dto/complete-upload.dto';
 import { CreateVideoDto } from './dto/create-video.dto';
 import { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import { PartUrlsDto, PartUrlsResponseDto } from './dto/part-urls.dto';
@@ -106,5 +110,60 @@ export class VideosController {
     @Body() dto: PartUrlsDto,
   ): Promise<PartUrlsResponseDto> {
     return this.videosService.signUploadParts(user.sub, id, dto.part_numbers);
+  }
+
+  @Post(':id/upload/complete')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Complete a video upload',
+    description:
+      'Closes the multipart upload with the parts and ETags the client collected, checks the final size and queues the video for processing. A repeat while the video is processing answers 202 again without queuing a second job.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: "The video's public id",
+    example: 'aB3dE5gH7jK',
+  })
+  @ApiBody({ type: CompleteUploadDto })
+  @ApiResponse({
+    status: 202,
+    description: 'Upload closed and processing queued',
+    type: CompleteUploadResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Validation failed (parts missing, empty, above 10000 entries or out of order), INVALID_UPLOAD_PARTS (the storage rejected a part or ETag) or UPLOAD_SIZE_MISMATCH (the final object size differs from the declared one)',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'VIDEO_NOT_FOUND: unknown id or the caller is not the owner',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'INVALID_UPLOAD_STATE: the video is already ready or failed',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async completeUpload(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Body() dto: CompleteUploadDto,
+  ): Promise<CompleteUploadResponseDto> {
+    return this.videosService.completeUpload(
+      user.sub,
+      id,
+      dto.parts.map((part) => ({
+        partNumber: part.part_number,
+        etag: part.etag,
+      })),
+    );
   }
 }

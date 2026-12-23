@@ -1,25 +1,39 @@
-import { Injectable } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { Queue } from 'bullmq';
 import { Repository } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
 import { isPgUniqueViolationOnColumn } from '../common/database/pg-errors';
-import { StorageService } from '../storage/storage.service';
+import { isNoSuchUploadError } from '../storage/storage.errors';
+import { type CompletedPart, StorageService } from '../storage/storage.service';
+import type { CompleteUploadResponseDto } from './dto/complete-upload.dto';
 import type { CreateVideoDto } from './dto/create-video.dto';
 import type { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import type { PartUrlsResponseDto } from './dto/part-urls.dto';
-import { Video, VideoProcessingStatus } from './entities/video.entity';
 import {
+  Video,
+  VideoFailureReason,
+  VideoProcessingStatus,
+} from './entities/video.entity';
+import {
+  InvalidUploadPartsException,
   InvalidUploadStateException,
   PartNumberOutOfRangeException,
+  UploadSizeMismatchException,
   VideoNotFoundException,
 } from './exceptions/video.exceptions';
 import { generatePublicId } from './public-id.util';
 import {
+  PROCESS_VIDEO_JOB,
+  PROCESS_VIDEO_JOB_ATTEMPTS,
+  PROCESS_VIDEO_JOB_BACKOFF_MS,
   PUBLIC_ID_MAX_ATTEMPTS,
   PUBLIC_ID_PATTERN,
   UPLOAD_PART_SIZE_BYTES,
   UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
   VIDEO_STORAGE_KEY_PREFIX,
+  VIDEO_PROCESSING_QUEUE,
   VIDEO_TITLE_MAX_LENGTH,
 } from './videos.constants';
 
@@ -38,13 +52,22 @@ export function computePartCount(sizeBytes: number): number {
   return Math.ceil(sizeBytes / UPLOAD_PART_SIZE_BYTES);
 }
 
+/** Payload of the `process-video` job. */
+export interface ProcessVideoJobData {
+  videoId: string;
+}
+
 @Injectable()
 export class VideosService {
+  private readonly logger = new Logger(VideosService.name);
+
   constructor(
     @InjectRepository(Video)
     private readonly videoRepository: Repository<Video>,
     private readonly channelsService: ChannelsService,
     private readonly storageService: StorageService,
+    @InjectQueue(VIDEO_PROCESSING_QUEUE)
+    private readonly processingQueue: Queue<ProcessVideoJobData>,
   ) {}
 
   /**
@@ -138,6 +161,102 @@ export class VideosService {
     );
 
     return { parts, expires_in: UPLOAD_PART_URL_EXPIRES_IN_SECONDS };
+  }
+
+  /**
+   * Closes the multipart upload, checks the final size and hands the video to
+   * the worker. Idempotent while `processing`: a repeat only re-publishes the
+   * job, which the `jobId` deduplicates.
+   */
+  async completeUpload(
+    userId: string,
+    publicId: string,
+    parts: CompletedPart[],
+  ): Promise<CompleteUploadResponseDto> {
+    const video = await this.findOwnedOrFail(userId, publicId);
+    const accepted: CompleteUploadResponseDto = {
+      id: video.public_id,
+      processing_status: VideoProcessingStatus.PROCESSING,
+    };
+
+    if (video.processing_status === VideoProcessingStatus.PROCESSING) {
+      await this.enqueueProcessing(video.id);
+      return accepted;
+    }
+    if (video.processing_status !== VideoProcessingStatus.UPLOADING) {
+      throw new InvalidUploadStateException();
+    }
+
+    const uploadId = video.multipart_upload_id;
+    if (!uploadId) {
+      // initiateUpload never leaves an uploading video without an upload id
+      throw new Error(`Video ${video.id} is uploading without an upload id`);
+    }
+
+    await this.closeMultipartUpload(video.storage_key, uploadId, parts);
+
+    const object = await this.storageService.headObject(video.storage_key);
+    if (!object) {
+      // A completed multipart upload always leaves the object behind
+      throw new Error(`Video ${video.id} has no object after completion`);
+    }
+
+    if (object.contentLength !== Number(video.declared_size_bytes)) {
+      await this.storageService.deleteObject(video.storage_key);
+      await this.videoRepository.update(video.id, {
+        processing_status: VideoProcessingStatus.FAILED,
+        failure_reason: VideoFailureReason.SIZE_MISMATCH,
+        multipart_upload_id: null,
+      });
+      throw new UploadSizeMismatchException();
+    }
+
+    await this.videoRepository.update(video.id, {
+      processing_status: VideoProcessingStatus.PROCESSING,
+      multipart_upload_id: null,
+    });
+    // Only after the update: a failed publish is recovered by a repeat call
+    await this.enqueueProcessing(video.id);
+
+    return accepted;
+  }
+
+  /**
+   * Completes the upload in the storage. `NoSuchUpload` with the object in
+   * place means an earlier call completed it without reaching the database.
+   */
+  private async closeMultipartUpload(
+    key: string,
+    uploadId: string,
+    parts: CompletedPart[],
+  ): Promise<void> {
+    try {
+      await this.storageService.completeMultipartUpload(key, uploadId, parts);
+    } catch (err) {
+      if (
+        isNoSuchUploadError(err) &&
+        (await this.storageService.headObject(key))
+      ) {
+        return;
+      }
+      this.logger.warn(
+        `Storage rejected completing ${key}: ${err instanceof Error ? err.name : String(err)}`,
+      );
+      throw new InvalidUploadPartsException();
+    }
+  }
+
+  private async enqueueProcessing(videoId: string): Promise<void> {
+    await this.processingQueue.add(
+      PROCESS_VIDEO_JOB,
+      { videoId },
+      {
+        jobId: videoId,
+        attempts: PROCESS_VIDEO_JOB_ATTEMPTS,
+        backoff: { type: 'exponential', delay: PROCESS_VIDEO_JOB_BACKOFF_MS },
+        removeOnComplete: true,
+      },
+    );
   }
 
   private async insertDraft(
