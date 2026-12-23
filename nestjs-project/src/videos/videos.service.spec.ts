@@ -173,7 +173,7 @@ describe('VideosService', () => {
     createMultipartUpload: jest.fn(),
     presignUploadPart: jest.fn<
       Promise<string>,
-      [string, string, number, number]
+      [string, string, number, number, number]
     >(),
     completeMultipartUpload: jest.fn<
       Promise<void>,
@@ -417,12 +417,14 @@ describe('VideosService', () => {
         STORAGE_KEY,
         UPLOAD_ID,
         1,
+        UPLOAD_PART_SIZE_BYTES,
         UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
       );
       expect(storageService.presignUploadPart).toHaveBeenCalledWith(
         STORAGE_KEY,
         UPLOAD_ID,
         2,
+        UPLOAD_PART_SIZE_BYTES,
         UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
       );
     });
@@ -435,6 +437,31 @@ describe('VideosService', () => {
       expect(result.parts).toEqual([
         { part_number: 4, url: 'https://storage.test/part-4' },
       ]);
+    });
+
+    it.each([
+      ['the remainder for the last part', 52_428_800, 4, 2_097_152],
+      ['the whole file for a single part', 1_234, 1, 1_234],
+      [
+        'a full last part for an exact multiple',
+        2 * UPLOAD_PART_SIZE_BYTES,
+        2,
+        UPLOAD_PART_SIZE_BYTES,
+      ],
+    ])('should sign %s', async (_case, sizeBytes, partNumber, expectedSize) => {
+      videoRepository.findOne.mockResolvedValue(
+        buildVideo({ declared_size_bytes: String(sizeBytes) }),
+      );
+
+      await service.signUploadParts(USER_ID, PUBLIC_ID, [partNumber]);
+
+      expect(storageService.presignUploadPart).toHaveBeenCalledWith(
+        STORAGE_KEY,
+        UPLOAD_ID,
+        partNumber,
+        expectedSize,
+        UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
+      );
     });
 
     it('should throw VideoNotFoundException for a non-owner without signing', async () => {

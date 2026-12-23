@@ -187,7 +187,7 @@ export class VideosController {
   @ApiOperation({
     summary: 'Sign upload part URLs',
     description:
-      'Returns one presigned URL per requested part. The client PUTs each part straight to the storage and keeps the returned ETag for POST /videos/:id/upload/complete.',
+      'Returns one presigned URL per requested part. The client PUTs each part straight to the storage and keeps the returned ETag for POST /videos/:id/upload/complete. Each URL is signed for the exact size of its part: part_size_bytes for every part but the last, which takes the remaining bytes. The storage answers 403 to a PUT of any other size.',
   })
   @ApiParam({
     name: 'id',

@@ -61,6 +61,14 @@ export function computePartCount(sizeBytes: number): number {
   return Math.ceil(sizeBytes / UPLOAD_PART_SIZE_BYTES);
 }
 
+/** Every part is full, except the last one, which takes the remainder. */
+export function computePartSize(sizeBytes: number, partNumber: number): number {
+  return Math.min(
+    UPLOAD_PART_SIZE_BYTES,
+    sizeBytes - (partNumber - 1) * UPLOAD_PART_SIZE_BYTES,
+  );
+}
+
 /**
  * `attachment` Content-Disposition carrying the original file name (RFC 6266):
  * an ASCII `filename` fallback for old clients plus the exact name, UTF-8 and
@@ -217,7 +225,8 @@ export class VideosService {
     const video = await this.findOwnedOrFail(userId, publicId);
     const uploadId = requireUploadingUploadId(video);
 
-    const partCount = computePartCount(Number(video.declared_size_bytes));
+    const sizeBytes = Number(video.declared_size_bytes);
+    const partCount = computePartCount(sizeBytes);
     if (partNumbers.some((n) => n > partCount)) {
       throw new PartNumberOutOfRangeException(partCount);
     }
@@ -229,6 +238,7 @@ export class VideosService {
           video.storage_key,
           uploadId,
           partNumber,
+          computePartSize(sizeBytes, partNumber),
           UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
         ),
       })),
