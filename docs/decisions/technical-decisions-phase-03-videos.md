@@ -237,6 +237,7 @@ Given (not reopened): object storage is S3-compatible (MinIO in dev, S3 in prod)
 **Revisions:**
 
 - 2026-12-22 — Accepted upload formats restricted to browser-streamable containers: MP4 (H.264 + AAC) and WebM (VP8/VP9 + Opus/Vorbis). The MIME type is checked against the allowlist at upload initiation (rejected before any part URL is signed), and the worker re-checks the real container/codecs with ffprobe; anything outside the allowlist goes to `failed` via TD-11's unrecoverable path. No remux: MP4s with `moov` at the end are accepted as-is (the browser does one extra range seek), so Option B's full read/write is still avoided. _Rationale:_ Option A's playback depends on the uploaded codec/container (already noted in its Cons); this pins the allowlist and where it is enforced, closing validation MD-1 of phase-03-videos without changing the decided option.
+- 2026-12-23 — O worker exige que o container real (detectado pelo ffprobe) bata com o `declared_mime_type` (`video/mp4` ↔ mp4, `video/webm` ↔ webm); se não bater, `failed`/`UNSUPPORTED_FORMAT` pelo caminho unrecoverable do TD-11. _Rationale:_ a review 1 (docs/revisions/revision-1-container-mime-type-mismatch.md) mostrou que um WebM declarado como `video/mp4` chega a `ready`. Como a Option A serve o original sem remux e o objeto guarda o Content-Type declarado, o stream sairia com o header errado e players que confiam nele recusariam o arquivo. Rejeitar é melhor que reescrever o Content-Type do objeto: o contrato do upload fica coerente e não há escrita extra no storage. A Option A e a allowlist de 2026-12-22 continuam as mesmas. Só a comparação com o tipo declarado é nova.
 
 ---
 
@@ -326,6 +327,10 @@ Given (not reopened): object storage is S3-compatible (MinIO in dev, S3 in prod)
 
 **Decision:** A (Two status columns)
 
+**Revisions:**
+- 2026-12-23 — Transições do `completeUpload` (`uploading → processing` e `uploading → failed`/`SIZE_MISMATCH`) passam a ser condicionais a `processing_status = uploading`. Rationale: a review 1 achou uma race com `abortUpload`/sweeper (docs/revisions/revision-1-complete-upload-race-condition.md). O update filtra por `{ id, processing_status: UPLOADING }`. Se `affected === 0`, lança `InvalidUploadStateException` e apaga o objeto já completado no storage. No caminho de sucesso, limpa `failure_reason`. A Option A continua a mesma: as duas colunas seguem, e só a guarda de transição de `processing_status` fica explícita.
+- 2026-12-23 — Quando o update condicional do `completeUpload` afeta 0 linhas, o vídeo é relido antes de decidir o que fazer com o objeto. Se a linha não existe (abort) ou está `failed` (sweeper), apaga o objeto completado e lança `InvalidUploadStateException`. Se está `processing`, não apaga nada e segue o caminho idempotente: re-publica o job (deduplicado por `jobId`) e responde 202. Se está `ready`, não apaga nada e lança `InvalidUploadStateException`. Rationale: a validação AMB-4 de phase-03-videos mostrou que a revisão anterior, lida ao pé da letra, apagaria o objeto vivo quando um retry do cliente (timeout de rede, duplo clique) chega depois de outra chamada já ter feito a transição. A Option A continua a mesma; isto só detalha o ramo `affected === 0` da revisão anterior.
+
 ---
 
 ## TD-11: Processing Failure Handling and Abandoned Upload Cleanup
@@ -356,6 +361,9 @@ Given (not reopened): object storage is S3-compatible (MinIO in dev, S3 in prod)
 **Recommendation:** A. The queue provides retry, backoff and unrecoverable semantics, storage expires orphaned parts, and one sweep covers both stuck states. Leaving them out leaves videos stuck and silent storage cost.
 
 **Decision:** A (Retries + unrecoverable + sweep + storage expiry)
+
+**Revisions:**
+- 2026-12-23 — Falha terminal apaga objeto e thumbnail; o catch do `initiateUpload` aborta o multipart; o sweeper não fica preso no mesmo lote. Rationale: a review 1 achou três pontos (docs/revisions/revision-1-failed-videos-orphan-storage.md, revision-1-initiate-upload-cleanup-leak.md, revision-1-sweeper-batch-starvation.md). (1) Toda transição para `failed` (`UNSUPPORTED_FORMAT`, `PROBE_FAILED`, `THUMBNAIL_FAILED`, `UPLOAD_ABANDONED` com objeto já completo, além do `SIZE_MISMATCH` que já fazia isso) apaga `videos/<public_id>` e a thumbnail, se existir. Sem isso, até 10 GiB ficam no bucket sem nenhuma rotina que limpe. (2) No catch do `initiateUpload`, se `multipart_upload_id` já foi definido, chama `abortMultipartUpload`. A limpeza fica num try/catch próprio, para que o erro original seja sempre relançado. (3) O lote do sweep não pode ser monopolizado por registros que ele pula (job ainda pendente, abort falhando): pagina por keyset sobre `(updated_at, id)` até esgotar, ou exclui esses registros da consulta. A Option A continua a mesma. Só a cobertura da limpeza e a forma de varrer os registros ficam explícitas.
 
 ---
 

@@ -3,13 +3,12 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-21T20:39:27Z"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-22T21:19:31Z"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T12:43:04Z"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-21T20:39:27Z"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-21T20:39:27Z"
   docs/phases/phase-02-auth/context.md: "2026-12-21T20:39:27Z"
   docs/phases/phase-02-auth-frontend/context.md: "2026-12-21T20:39:27Z"
   .claude/skills/testing-guide-nestjs-project/SKILL.md: "2026-12-21T20:39:27Z"
-  docs/phases/phase-03-videos/library-refs.md: "2026-12-22T21:24:05Z"
 ---
 
 # phase-03-videos — Context
@@ -31,15 +30,19 @@ sources_mtime:
 - Download do vídeo pelo usuário
 
 **Out of scope:** _Not specified._
+
 **Deliverables:** upload de até 10GB funcional, processamento automático do vídeo, streaming funcionando, URLs únicas geradas.
-**Affected subprojects:** _None explicitly mentioned in the phase body._
+
+**Affected subprojects:** _None explicitly mentioned in the phase section of project-plan.md._
+
 **Deferred subprojects:** _None._
-**Sequencing notes:** "> Depende de: Fase 01, Fase 02". Opening sentence: "Upload de arquivos grandes sem travar o sistema, processamento automático do vídeo e geração de URL única."
+
+**Sequencing notes:** "> Depende de: Fase 01, Fase 02". Intro sentence: "Upload de arquivos grandes sem travar o sistema, processamento automático do vídeo e geração de URL única."
 
 **Neighbors (for boundary detection only):**
 
-- **Phase 02:** Fase 02 — Cadastro, Login e Gerenciamento de Conta (Depende de: Fase 01)
-- **Phase 04:** Fase 04 — Gerenciamento de Vídeos e Canal (Depende de: Fase 02, Fase 03)
+- **Phase 02:** Fase 02 — Cadastro, Login e Gerenciamento de Conta (> Depende de: Fase 01)
+- **Phase 04:** Fase 04 — Gerenciamento de Vídeos e Canal (> Depende de: Fase 02, Fase 03)
 
 ## Decisions Index
 
@@ -52,15 +55,17 @@ sources_mtime:
 | phase-03-videos/TD-05 | phase | Backend | Video Worker Deployment Model | decided | A (Same codebase, separate entrypoint and service) | — |
 | phase-03-videos/TD-06 | phase | Backend | FFmpeg/ffprobe Integration and Source Access | decided | A (System FFmpeg + spawn, presigned URL input) | — |
 | phase-03-videos/TD-07 | phase | Backend | Streaming Format | decided | A (Progressive playback via HTTP Range) | — |
-|     └─ Last revision: 2026-12-22 — Accepted upload formats restricted to browser-streamable containers: MP4 (H.264… | | | | | | |
+|     └─ Last revision: 2026-12-23 — O worker exige que o container real (detectado pelo ffprobe) bata com o `declared_mi… | | | | | | |
 | phase-03-videos/TD-08 | phase | Backend | Stream and Download URL Delivery | decided | A (Short-lived presigned GET URLs) | — |
 | phase-03-videos/TD-09 | phase | Backend | Unique Video URL Identifier | decided | A (Random 11-char base62 ID) | — |
 | phase-03-videos/TD-10 | phase | Backend | Video Status Lifecycle Model | decided | A (Two status columns) | — |
+|     └─ Last revision: 2026-12-23 — Quando o update condicional do `completeUpload` afeta 0 linhas, o vídeo é rel… | | | | | | |
 | phase-03-videos/TD-11 | phase | Backend | Processing Failure Handling and Abandoned Upload Cleanup | decided | A (Retries + unrecoverable + sweep + storage expiry) | — |
+|     └─ Last revision: 2026-12-23 — Falha terminal apaga objeto e thumbnail; o catch do `initiateUpload` aborta o multip… | | | | | | |
 
 _Source files:_
 
-- phase-03-videos — `docs/decisions/technical-decisions-phase-03-videos.md` (scope_type: phase)
+- phase-03-videos — `docs/decisions/technical-decisions-phase-03-videos.md` (scope_type: phase, related_phases: [3])
 
 ## Capability Coverage
 
@@ -115,6 +120,7 @@ _Source files:_
 
 **Revisions:**
 - 2026-12-22 — Accepted upload formats restricted to browser-streamable containers: MP4 (H.264 + AAC) and WebM (VP8/VP9 + Opus/Vorbis). The MIME type is checked against the allowlist at upload initiation (rejected before any part URL is signed), and the worker re-checks the real container/codecs with ffprobe; anything outside the allowlist goes to `failed` via TD-11's unrecoverable path. No remux: MP4s with `moov` at the end are accepted as-is (the browser does one extra range seek), so Option B's full read/write is still avoided. _Rationale:_ Option A's playback depends on the uploaded codec/container (already noted in its Cons); this pins the allowlist and where it is enforced, closing validation MD-1 of phase-03-videos without changing the decided option.
+- 2026-12-23 — O worker exige que o container real (detectado pelo ffprobe) bata com o `declared_mime_type` (`video/mp4` ↔ mp4, `video/webm` ↔ webm); se não bater, `failed`/`UNSUPPORTED_FORMAT` pelo caminho unrecoverable do TD-11. _Rationale:_ a review 1 (docs/revisions/revision-1-container-mime-type-mismatch.md) mostrou que um WebM declarado como `video/mp4` chega a `ready`. Como a Option A serve o original sem remux e o objeto guarda o Content-Type declarado, o stream sairia com o header errado e players que confiam nele recusariam o arquivo. Rejeitar é melhor que reescrever o Content-Type do objeto: o contrato do upload fica coerente e não há escrita extra no storage. A Option A e a allowlist de 2026-12-22 continuam as mesmas. Só a comparação com o tipo declarado é nova.
 
 ### phase-03-videos/TD-08
 
@@ -131,10 +137,17 @@ _Source files:_
 **Recommendation:** A. Processing and publication are independent state machines, and modeling them apart now lets phase 04 add `published` and visibility without migrating phase 03's states.
 **Libraries:** —
 
+**Revisions:**
+- 2026-12-23 — Transições do `completeUpload` (`uploading → processing` e `uploading → failed`/`SIZE_MISMATCH`) passam a ser condicionais a `processing_status = uploading`. Rationale: a review 1 achou uma race com `abortUpload`/sweeper (docs/revisions/revision-1-complete-upload-race-condition.md). O update filtra por `{ id, processing_status: UPLOADING }`. Se `affected === 0`, lança `InvalidUploadStateException` e apaga o objeto já completado no storage. No caminho de sucesso, limpa `failure_reason`. A Option A continua a mesma: as duas colunas seguem, e só a guarda de transição de `processing_status` fica explícita.
+- 2026-12-23 — Quando o update condicional do `completeUpload` afeta 0 linhas, o vídeo é relido antes de decidir o que fazer com o objeto. Se a linha não existe (abort) ou está `failed` (sweeper), apaga o objeto completado e lança `InvalidUploadStateException`. Se está `processing`, não apaga nada e segue o caminho idempotente: re-publica o job (deduplicado por `jobId`) e responde 202. Se está `ready`, não apaga nada e lança `InvalidUploadStateException`. Rationale: a validação AMB-4 de phase-03-videos mostrou que a revisão anterior, lida ao pé da letra, apagaria o objeto vivo quando um retry do cliente (timeout de rede, duplo clique) chega depois de outra chamada já ter feito a transição. A Option A continua a mesma; isto só detalha o ramo `affected === 0` da revisão anterior.
+
 ### phase-03-videos/TD-11
 
 **Recommendation:** A. The queue provides retry, backoff and unrecoverable semantics, storage expires orphaned parts, and one sweep covers both stuck states. Leaving them out leaves videos stuck and silent storage cost.
 **Libraries:** —
+
+**Revisions:**
+- 2026-12-23 — Falha terminal apaga objeto e thumbnail; o catch do `initiateUpload` aborta o multipart; o sweeper não fica preso no mesmo lote. Rationale: a review 1 achou três pontos (docs/revisions/revision-1-failed-videos-orphan-storage.md, revision-1-initiate-upload-cleanup-leak.md, revision-1-sweeper-batch-starvation.md). (1) Toda transição para `failed` (`UNSUPPORTED_FORMAT`, `PROBE_FAILED`, `THUMBNAIL_FAILED`, `UPLOAD_ABANDONED` com objeto já completo, além do `SIZE_MISMATCH` que já fazia isso) apaga `videos/<public_id>` e a thumbnail, se existir. Sem isso, até 10 GiB ficam no bucket sem nenhuma rotina que limpe. (2) No catch do `initiateUpload`, se `multipart_upload_id` já foi definido, chama `abortMultipartUpload`. A limpeza fica num try/catch próprio, para que o erro original seja sempre relançado. (3) O lote do sweep não pode ser monopolizado por registros que ele pula (job ainda pendente, abort falhando): pagina por keyset sobre `(updated_at, id)` até esgotar, ou exclui esses registros da consulta. A Option A continua a mesma. Só a cobertura da limpeza e a forma de varrer os registros ficam explícitas.
 
 ## Inherited Decisions Detail
 
@@ -265,8 +278,8 @@ _Source files:_
 
 **Recommendation:** A (`@nestjs/swagger`) — é a única opção que preserva as decisões anteriores (`class-validator` em TD-06 de phase-02-auth) sem re-platform; o CLI plugin com `classValidatorShim: true` aproveita os decoradores `class-validator` existentes para inferir schemas, mantendo o boilerplate baixo. Nestia tem mérito técnico real mas o custo de migração do stack de validação inviabiliza-a sem uma decisão upstream de supersede de TD-06. Manual authoring é descartado.
 **Libraries:** @nestjs/swagger
-**Revisions:**
 
+**Revisions:**
 - 2026-05-12 — Esclarece que o CLI plugin (`classValidatorShim: true`) cobre apenas inferência de schemas de DTOs a partir de `class-validator`; documentação de operações, respostas tipadas por status code, contratos de erro (alinhados ao envelope de phase-02-auth/TD-07) e exemplos exigem decoradores explícitos (`@ApiOperation`, `@ApiResponse`, `@ApiBody`, `@ApiParam`, `@ApiQuery`, `@ApiExtraModels`). _Rationale:_ openapi.json gerado pelo bootstrap atual está genérico — sem detalhes de parâmetros, schemas de retorno por status, nem contratos de erro — porque a base instalada se apoiou só na introspecção automática. Esta revisão fixa que enriquecimento via decoradores explícitos faz parte da Option A escolhida, não é trabalho fora do escopo do TD.
 
 ### openapi-docs-nestjs/TD-02
@@ -282,10 +295,10 @@ _Source files:_
 ## Inherited Conventions
 
 - Backend config uses `@nestjs/config` with namespaced `registerAs(name, () => ({...}))` factories — one file per domain in `src/config/`. _(from phase 01)_
-- Env variables are validated by a Joi schema in `src/config/env.validation.ts`, passed to `ConfigModule.forRoot({ validationSchema, validationOptions... _(from phase 01)_
+- Env variables are validated by a Joi schema in `src/config/env.validation.ts`, passed to `ConfigModule.forRoot({ validationSchema, ... _(from phase 01)_
 - Config is injected into modules via `ConfigType<typeof xxxConfig>` and `@Inject(xxxConfig.KEY)`; the same factory is importable as a plain function... _(from phase 01)_
 - `data-source.ts` loads `.env` via `import 'dotenv/config'` at the top, then imports `databaseConfig` and calls it as a plain function. _(from phase 01)_
-- Database connection parameters (host, port, etc.) are sourced from a single `databaseConfig` factory — never duplicated between `AppModule` and `data-source.ts`... _(from phase 01)_
+- Database connection parameters (host, port, etc.) are sourced from a single `databaseConfig` factory — never duplicated between `AppModule` and... _(from phase 01)_
 - `TypeOrmModule.forRootAsync` is used (not `forRoot`), with `imports: [ConfigModule]`, `inject: [databaseConfig.KEY]`, `useFactory` returning options... _(from phase 01)_
 
 ## Inherited Deferred Capabilities

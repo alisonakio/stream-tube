@@ -164,3 +164,28 @@
   - Arquivo inválido: 4 KiB aleatórios declarados como `video/mp4`. Terminam em `failed` com `PROBE_FAILED` depois das 3 tentativas (~3,7 s).
   - O helper de upload multipart (initiate → part-urls → PUT → complete) é a terceira cópia de lógica parecida entre os e2e. Extrair um helper compartilhado continua como tarefa separada, já registrada no SI-03.5.
   - `tsc --noEmit` e o ESLint no arquivo novo passaram limpos.
+
+### SI-03.13 (amendment of SI-03.8) — Worker exige container real igual ao declared_mime_type
+- **Status:** pending
+- **Tests:** —
+- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-07 Revision 2026-12-23.
+
+### SI-03.14 (amendment of SI-03.6) — completeUpload com transição condicional e releitura quando não afeta linhas
+- **Status:** pending
+- **Tests:** —
+- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-10 Revisions 2026-12-23 (both entries).
+
+### SI-03.15 (amendment of SI-03.8 + SI-03.11) — Falha terminal apaga objeto e thumbnail
+- **Status:** pending
+- **Tests:** —
+- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (item 1).
+
+### SI-03.16 (amendment of SI-03.4) — initiateUpload aborta o multipart quando falha depois de criá-lo
+- **Status:** pending
+- **Tests:** —
+- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (item 2).
+
+### SI-03.17 (amendment of SI-03.11) — Sweeper pagina por keyset até esgotar
+- **Status:** pending
+- **Tests:** —
+- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (item 3).
