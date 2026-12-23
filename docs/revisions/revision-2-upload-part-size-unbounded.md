@@ -2,7 +2,7 @@
 
 - **Revisão:** 2 (`/code-review high main...dev`, 2026-12-23, `dev` em `e994224`)
 - **Severidade:** important
-- **Status:** aberto
+- **Status:** resolvido
 - **Local:** `nestjs-project/src/storage/storage.service.ts:106`
 
 ## Problema
@@ -19,3 +19,7 @@
 ## Correção sugerida
 
 Assinar o `ContentLength` em cada presign de `UploadPart`: `UPLOAD_PART_SIZE_BYTES` para as partes cheias e o resto para a última, com `content-length` nos headers assinados (`signableHeaders`). A alternativa é trocar por um presigned POST com política de tamanho máximo.
+
+## Resolução
+
+SI-03.18, PR #33. Cada URL de parte assina o `ContentLength` exato; o storage recusa outro tamanho com 403.

@@ -191,7 +191,7 @@ Deliver upload e processamento de vídeos: serviço de armazenamento de arquivos
 
 1. Criar `src/videos/dto/complete-upload.dto.ts` (`parts`: 1..10000 `{ part_number, etag }`, ordem crescente)
 2. Registrar a fila `video-processing` no `VideosModule` (`BullModule.registerQueue`) e injetar `@InjectQueue('video-processing')` no `VideosService` (per `phase-03-videos/TD-01`)
-3. Implementar `VideosService.completeUpload(userId, publicId, parts)`, idempotente: em `processing`, só republica o job (o `jobId` deduplica) e devolve `202`; em `ready`/`failed` → `InvalidUploadStateException`. Em `uploading`: chama `StorageService.completeMultipartUpload`; se o storage responder `NoSuchUpload` e `headObject` achar o objeto, segue (conclusão anterior que não chegou ao banco); outro erro → `InvalidUploadPartsException`. Confere `headObject.size === declared_size_bytes`; se diferir, `deleteObject`, grava `failed` / `SIZE_MISMATCH` e lança `UploadSizeMismatchException`. Grava `processing_status = processing`, `multipart_upload_id = null` e adiciona o job `process-video` com `{ videoId }`, `attempts`, `backoff` exponencial, `removeOnComplete: true` e `jobId = videoId` (per `phase-03-videos/TD-01`, `phase-03-videos/TD-02`, `phase-03-videos/TD-11`)
+3. Implementar `VideosService.completeUpload(userId, publicId, parts)`, idempotente: em `processing`, só republica o job (o `jobId` deduplica) e devolve `202`; em `ready`/`failed` → `InvalidUploadStateException`. Em `uploading`: chama `StorageService.completeMultipartUpload`; se o storage responder `NoSuchUpload` e `headObject` achar o objeto, segue (conclusão anterior que não chegou ao banco); recusa das partes (`InvalidPart`, `InvalidPartOrder`, `EntityTooSmall`, `NoSuchUpload` sem o objeto) → `InvalidUploadPartsException`; qualquer outro erro sobe como 5xx e o vídeo continua em `uploading`. Confere `headObject.size === declared_size_bytes`; se diferir, `deleteObject`, grava `failed` / `SIZE_MISMATCH` e lança `UploadSizeMismatchException`. Grava `processing_status = processing`, `multipart_upload_id = null` e adiciona o job `process-video` com `{ videoId }`, `attempts`, `backoff` exponencial, `removeOnComplete: true` e `jobId = videoId` (per `phase-03-videos/TD-01`, `phase-03-videos/TD-02`, `phase-03-videos/TD-11`)
 4. Adicionar a rota ao `VideosController` (`202`) com decorators OpenAPI (`@ApiResponse` 202/400/404/409) e regenerar `openapi.json` (per `openapi-docs-nestjs/TD-01` revision 2026-05-12)
 
 **Tests:**
@@ -671,8 +671,8 @@ Deliver upload e processamento de vídeos: serviço de armazenamento de arquivos
 
 | Key pattern | Content | Lifecycle |
 |-------------|---------|-----------|
-| `videos/{public_id}` † | original upload, served as-is via HTTP Range (per phase-03-videos/TD-07) | kept |
-| `thumbnails/{videoId}.jpg` (`{videoId}` = `public_id`) | JPEG, 1280px wide, aspect preserved, frame at 10% of duration capped at 10s; frame 0 when duration < 1s (AMB-3) | kept |
+| `videos/{public_id}` † | original upload, served as-is via HTTP Range (per phase-03-videos/TD-07) | kept; deleted when the video ends `failed` or the upload is aborted |
+| `thumbnails/{videoId}.jpg` (`{videoId}` = `public_id`) | JPEG, 1280px wide, aspect preserved, frame at 10% of duration capped at 10s; frame 0 when duration < 1s (AMB-3) | kept; deleted when the video ends `failed` |
 | incomplete multipart parts | — | MinIO: `stale_uploads_expiry` 24h; S3 (produção): lifecycle `AbortIncompleteMultipartUpload` (per phase-03-videos/TD-11) |
 
 ### API Contracts
@@ -685,7 +685,7 @@ All endpoints require `Authorization: Bearer <access_token>` (inherited JWT guar
 - Content-Type: application/json
 
 **Request body:**
-- filename: string, required — 1..255 characters
+- filename: string, required — 1..255 Unicode code points, without control characters
 - size_bytes: integer, required — 1..10737418240 (10 GiB)
 - mime_type: string, required — one of `video/mp4`, `video/webm` (per phase-03-videos/TD-07 revision 2026-12-22)
 
@@ -712,7 +712,7 @@ All endpoints require `Authorization: Bearer <access_token>` (inherited JWT guar
 - part_numbers: integer[], required — 1..100 entries, each 1..`part_count`
 
 **Response 200:**
-- parts: `{ part_number: integer, url: string }[]` — presigned `UploadPart` URLs on the browser-facing endpoint `S3_PUBLIC_ENDPOINT` (per phase-03-videos/TD-02 + TD-04)
+- parts: `{ part_number: integer, url: string }[]` — presigned `UploadPart` URLs on the browser-facing endpoint `S3_PUBLIC_ENDPOINT` (per phase-03-videos/TD-02 + TD-04); each URL signs the exact size of its part
 - expires_in: integer — seconds
 
 **Error responses:**
@@ -745,7 +745,7 @@ All endpoints require `Authorization: Bearer <access_token>` (inherited JWT guar
 
 #### DELETE /videos/:id/upload (SI-03.7)
 
-**Response 204:** No content. Aborts the multipart upload and deletes the draft video.
+**Response 204:** No content. Aborts the multipart upload, deletes the draft video and deletes the object, if an earlier completion had already written it.
 
 **Error responses:**
 - 404 VIDEO_NOT_FOUND: unknown id or caller is not the owner
@@ -789,7 +789,7 @@ All endpoints require `Authorization: Bearer <access_token>` (inherited JWT guar
 
 #### Validation Rules — videos
 
-- `filename`: required, string, 1..255
+- `filename`: required, string, 1..255 Unicode code points, without control characters
 - `size_bytes`: required, integer, min 1, max 10737418240
 - `mime_type`: required, `@IsIn(['video/mp4', 'video/webm'])` (per phase-03-videos/TD-07 revision 2026-12-22)
 - `part_numbers`: required, array of 1..100 integers ≥ 1 (upper bound `part_count` checked in the service)
@@ -853,7 +853,7 @@ Worker-side `failure_reason` values (persisted on the video, not HTTP — per ph
 **Payload:** none
 **Producer:** BullMQ repeatable job scheduler (per phase-03-videos/TD-11)
 **Consumer:** worker
-**Trigger:** periodic; `uploading` videos older than the upload window (min. 24h) → `failed` (`UPLOAD_ABANDONED`, multipart aborted); `processing` videos older than the processing window → re-published when no job exists, `failed` (`PROCESSING_TIMEOUT`) when the job is in the failed set
+**Trigger:** periodic; `uploading` videos older than the upload window (min. 24h) → `failed` (`UPLOAD_ABANDONED`, multipart aborted); `processing` videos older than the processing window → re-published when no job exists, `failed` (`PROCESSING_TIMEOUT`) when the job is in the failed set; the object and thumbnail of a video marked `failed` are deleted
 **Delivery semantics:** at-least-once; idempotent (status-guarded updates)
 
 ---

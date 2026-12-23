@@ -2,7 +2,7 @@
 
 - **Revisão:** 2 (`/code-review high main...dev`, 2026-12-23, `dev` em `e994224`)
 - **Severidade:** important
-- **Status:** aberto
+- **Status:** resolvido
 - **Local:** `nestjs-project/src/videos/videos.service.ts:354`
 
 ## Problema
@@ -19,3 +19,7 @@ Em `abortUpload`, o erro `NoSuchUpload` é lido como "um abort anterior já cheg
 ## Correção sugerida
 
 Quando o abort responder `NoSuchUpload`, chamar `headObject` e, se o objeto existir, `deleteObject` na chave antes de apagar a linha. É o mesmo tratamento que o sweeper já faz no caminho `hasStoredObject`.
+
+## Resolução
+
+SI-03.20, PR #35. O `abortUpload` apaga a linha e o objeto na mesma transação, depois do abort.

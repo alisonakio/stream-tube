@@ -2,7 +2,7 @@
 
 - **Revisão:** 2 (`/code-review high main...dev`, 2026-12-23, `dev` em `e994224`)
 - **Severidade:** important
-- **Status:** aberto
+- **Status:** resolvido
 - **Local:** `nestjs-project/src/videos/dto/create-video.dto.ts:11`
 
 ## Problema
@@ -23,3 +23,7 @@ Nos dois casos o cliente recebe 500 em vez de 400.
 
 - Rejeitar caracteres de controle no `filename` (no mínimo `\u0000`).
 - Medir o tamanho em code points com um validador próprio (por exemplo, `Array.from(value).length`).
+
+## Resolução
+
+SI-03.19, PR #34. O `filename` rejeita caracteres de controle e é limitado a 255 code points, com resposta 400.

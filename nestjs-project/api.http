@@ -118,3 +118,63 @@ Content-Type: {{contentType}}
   "token": "{{resetToken}}",
   "new_password": "new-password123"
 }
+
+
+###
+# ─────────────────────────────────────────────
+# VÍDEOS
+# ─────────────────────────────────────────────
+# Crie o upload, peça as URLs das partes e faça o PUT de cada parte direto no storage
+# (fora deste arquivo), guardando o ETag de cada resposta.
+
+### 10. Iniciar upload (cria o rascunho)
+# @name video
+POST {{baseUrl}}/videos
+Authorization: Bearer {{accessToken}}
+Content-Type: {{contentType}}
+
+{
+  "filename": "sample.mp4",
+  "size_bytes": 1048576,
+  "mime_type": "video/mp4"
+}
+
+
+### 11. Assinar URLs das partes
+POST {{baseUrl}}/videos/{{video.response.body.$.id}}/upload/part-urls
+Authorization: Bearer {{accessToken}}
+Content-Type: {{contentType}}
+
+{
+  "part_numbers": [1]
+}
+
+
+### 12. Concluir upload (cole o ETag devolvido pelo PUT)
+POST {{baseUrl}}/videos/{{video.response.body.$.id}}/upload/complete
+Authorization: Bearer {{accessToken}}
+Content-Type: {{contentType}}
+
+{
+  "parts": [{ "part_number": 1, "etag": "<etag>" }]
+}
+
+
+### 13. Status e metadados
+GET {{baseUrl}}/videos/{{video.response.body.$.id}}
+Authorization: Bearer {{accessToken}}
+
+
+### 14. URL de streaming
+GET {{baseUrl}}/videos/{{video.response.body.$.id}}/stream-url
+Authorization: Bearer {{accessToken}}
+
+
+### 15. URL de download
+GET {{baseUrl}}/videos/{{video.response.body.$.id}}/download-url
+Authorization: Bearer {{accessToken}}
+
+
+### 16. Abortar upload (só enquanto `uploading`)
+DELETE {{baseUrl}}/videos/{{video.response.body.$.id}}/upload
+Authorization: Bearer {{accessToken}}

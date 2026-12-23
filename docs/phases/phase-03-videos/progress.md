@@ -1,6 +1,6 @@
 # phase-03-videos — Progress
 
-**Status:** in_progress
+**Status:** completed
 **SIs:** 20/20 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
@@ -257,3 +257,19 @@
   - **Mudança de plano (aprovada em 2026-12-23):** a primeira versão só apagava o objeto quando o abort respondia `NoSuchUpload`. O MinIO responde sucesso ao abort de um upload já concluído (e também de um `uploadId` inexistente), então o objeto continuava órfão. Agora o delete condicional da linha e o `deleteObject` rodam sempre, na mesma transação, depois do abort.
   - A transação mantém uma conexão do banco e o lock da linha durante a chamada `deleteObject`.
   - `tsc --noEmit` passou; ESLint e Prettier passaram em `src/videos` e `test`. O `npm run lint` do projeto inteiro não foi rodado; fica para a verificação final.
+
+## Verificação final (2026-12-23, `dev` em `edab2cd`)
+
+Executada em um clone limpo, com volumes novos (projeto Compose separado, sem publicar portas).
+
+| Comando | Resultado |
+|---|---|
+| `npm ci` | ok |
+| `npm run migration:run` | ok |
+| `npm test -- --runInBand` | 39 suites, 398 testes passando |
+| `npm run test:e2e` | 14 suites, 98 testes passando |
+| `npx tsc --noEmit` | código 0 |
+| `npm run lint` | 0 erros, 1 warning (`no-unsafe-argument` em `auth.service.integration-spec.ts`) |
+| `npm run build` | ok |
+
+Correções posteriores aos SIs: PR #36 (erros do storage no `complete`), PR #37 (limite do TTL das URLs) e PR #38 (o `openapi:export` passa a compilar pelo Nest CLI, então os DTOs de request deixam de sair com `properties: {}`, o que supera as observações dos SI-03.4 e SI-03.19).
