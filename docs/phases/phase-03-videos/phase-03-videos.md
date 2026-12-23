@@ -3,9 +3,9 @@ kind: phase
 name: phase-03-videos
 test_specs_aware: true
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-23T14:33:01Z"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T14:29:28Z"
-  docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-21T20:39:27Z"
+  docs/phases/phase-03-videos/context.md: "2026-12-23T17:32:11Z"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T17:31:43Z"
+  docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-23T17:31:57Z"
 ---
 
 # Phase 03 — Upload e Processamento de Vídeos
@@ -25,7 +25,7 @@ Deliver upload e processamento de vídeos: serviço de armazenamento de arquivos
 **Technical actions:**
 
 1. Adicionar ao `nestjs-project/compose.yaml` os serviços `minio` (imagem mantida, fixada por digest, com healthcheck, volume e `MINIO_API_STALE_UPLOADS_EXPIRY=24h`) e `redis` (healthcheck + volume), e um serviço one-shot que cria o bucket. O MinIO ignora a regra `AbortIncompleteMultipartUpload`; ela vale só para o S3 em produção (per `phase-03-videos/TD-04`, `phase-03-videos/TD-11`)
-2. Criar `src/config/storage.config.ts` (`registerAs('storage')`: `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_URL_TTL_SECONDS` com default 3600) e `src/config/queue.config.ts` (`registerAs('queue')`: `REDIS_HOST`, `REDIS_PORT`, `QUEUE_PREFIX` com default `bull`, usado como `prefix` do BullMQ para os testes não disputarem jobs com o `video-worker`) (per `phase-03-videos/TD-04`, `phase-01-configuracao-base/TD-03`)
+2. Criar `src/config/storage.config.ts` (`registerAs('storage')`: `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_URL_TTL_SECONDS` com default 3600 e máximo 604800, o limite do SigV4) e `src/config/queue.config.ts` (`registerAs('queue')`: `REDIS_HOST`, `REDIS_PORT`, `QUEUE_PREFIX` com default `bull`, usado como `prefix` do BullMQ para os testes não disputarem jobs com o `video-worker`) (per `phase-03-videos/TD-04`, `phase-01-configuracao-base/TD-03`)
 3. Estender `src/config/env.validation.ts` (Joi) com as novas chaves obrigatórias; hosts usam os nomes de serviço do Compose (`minio`, `redis`), nunca `localhost` — exceto `S3_PUBLIC_ENDPOINT`, que é o endereço visto pelo cliente (per `phase-03-videos/TD-04`, `phase-01-configuracao-base/TD-02`)
 4. Instalar `bullmq` + `@nestjs/bullmq@^11` (a 12 é só ESM e não carrega no Jest do projeto) e registrar `BullModule.forRootAsync` no `AppModule` com `inject: [queueConfig.KEY]` (per `phase-03-videos/TD-01`)
 5. Atualizar `.env.example` com as novas chaves (valores de dev, sem segredos reais)
@@ -198,7 +198,7 @@ Deliver upload e processamento de vídeos: serviço de armazenamento de arquivos
 
 | Artifact | Layer | Test file |
 |----------|-------|-----------|
-| `VideosService.completeUpload` | Unit: `ready`/`failed` → 409, `processing` republica, `NoSuchUpload` com objeto presente segue, tamanho divergente → `failed`, erro do storage → `INVALID_UPLOAD_PARTS`, job enfileirado só depois do update | `src/videos/videos.service.spec.ts` |
+| `VideosService.completeUpload` | Unit: `ready`/`failed` → 409, `processing` republica, `NoSuchUpload` com objeto presente segue, tamanho divergente → `failed`, erro de validação de parte do storage (`InvalidPart`, `InvalidPartOrder`, `EntityTooSmall`) → `INVALID_UPLOAD_PARTS`, outro erro do storage sobe e o vídeo continua `uploading`, job enfileirado só depois do update | `src/videos/videos.service.spec.ts` |
 | `VideosService.completeUpload` | Integration: DB + MinIO + Redis reais — objeto completo, linha em `processing`, job na fila | `src/videos/videos.service.integration-spec.ts` |
 | `VideosModule` (fila registrada) | Unit: compilation test | `src/videos/videos.module.spec.ts` |
 
@@ -736,7 +736,7 @@ All endpoints require `Authorization: Bearer <access_token>` (inherited JWT guar
 
 **Error responses:**
 - 400 validation error: invalid `parts`
-- 400 INVALID_UPLOAD_PARTS: storage rejected `CompleteMultipartUpload` (missing part / ETag mismatch)
+- 400 INVALID_UPLOAD_PARTS: storage rejected the parts in `CompleteMultipartUpload` (`InvalidPart`, `InvalidPartOrder`, `EntityTooSmall`, or `NoSuchUpload` with no object). Any other storage failure is a 5xx and the video stays `uploading`
 - 404 VIDEO_NOT_FOUND: unknown id or caller is not the owner
 - 400 UPLOAD_SIZE_MISMATCH: stored object size differs from `declared_size_bytes`
 - 409 INVALID_UPLOAD_STATE: `processing_status` is `ready` or `failed` (a repeat while `processing` answers 202)
@@ -817,7 +817,7 @@ Owner = the video's `channel_id` belongs to the caller. Non-owners get 404 VIDEO
 | VIDEO_NOT_FOUND | 404 | Unknown/malformed `public_id`, or caller does not own the video |
 | INVALID_UPLOAD_STATE | 409 | Part-URL / abort on a video not `uploading`; complete on a `ready` or `failed` video |
 | UPLOAD_SIZE_MISMATCH | 400 | Completed object size differs from `declared_size_bytes` |
-| INVALID_UPLOAD_PARTS | 400 | Storage rejects `CompleteMultipartUpload` (missing part, ETag mismatch) |
+| INVALID_UPLOAD_PARTS | 400 | Storage rejects the parts in `CompleteMultipartUpload` (`InvalidPart`, `InvalidPartOrder`, `EntityTooSmall`, `NoSuchUpload` without the object) |
 | VIDEO_NOT_READY | 409 | Stream/download URL requested before `processing_status = ready` |
 
 Worker-side `failure_reason` values (persisted on the video, not HTTP — per phase-03-videos/TD-11):

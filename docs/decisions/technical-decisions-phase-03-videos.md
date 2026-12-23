@@ -83,6 +83,7 @@ Given (not reopened): object storage is S3-compatible (MinIO in dev, S3 in prod)
 **Revisions:**
 - 2026-12-23 — `presignUploadPart` assina o `ContentLength` de cada parte: `UPLOAD_PART_SIZE_BYTES` (16 MiB) nas partes cheias e `declared_size_bytes - (part_count - 1) * UPLOAD_PART_SIZE_BYTES` na última. Rationale: a review 2 (docs/revisions/revision-2-upload-part-size-unbounded.md) mostrou que cada URL aceita até 5 GiB, então o limite de 10 GiB só era conferido no `/upload/complete`. Conferido no MinIO local: com `ContentLength`, `content-length` entra em `X-Amz-SignedHeaders` e um PUT de outro tamanho recebe 403. O cliente passa a ter de enviar cada parte com o tamanho exato. Presigned POST foi descartado porque não serve para `UploadPart`. A Option A continua a mesma; o Con "o tamanho total é garantido pela API, não pelo storage" deixa de valer por parte.
 - 2026-12-23 — `CreateVideoDto.filename` rejeita caracteres de controle (`\p{Cc}`, inclusive `\u0000`) e limita o tamanho a 255 code points (`Array.from(filename).length`), com resposta 400. Rationale: a review 2 (docs/revisions/revision-2-filename-validation-500.md) mostrou dois valores que passam pelo `@Length` e quebram o insert em `original_filename varchar(255)`, respondendo 500. A Option A continua a mesma; isto só detalha a validação do início do upload.
+- 2026-12-23 — `POST /videos/:id/upload/complete` só responde `400 INVALID_UPLOAD_PARTS` quando o storage recusa as partes: `InvalidPart`, `InvalidPartOrder`, `EntityTooSmall` e `NoSuchUpload` sem o objeto gravado. Qualquer outro erro do `CompleteMultipartUpload` (rede, timeout, 5xx, credenciais) sobe como 5xx e o vídeo continua em `uploading`, para o cliente repetir a chamada. O log passa a trazer nome, código, status HTTP e mensagem do erro. Rationale: a review 3 (docs/revisions/revision-3-complete-upload-storage-errors-as-400.md) mostrou que um erro transitório levava o cliente a reenviar até 10 GiB. A Option A continua a mesma.
 
 ---
 
@@ -272,6 +273,9 @@ Given (not reopened): object storage is S3-compatible (MinIO in dev, S3 in prod)
 **Recommendation:** A. The owner-only rule (and phase 04 visibility) stays enforced in one place, the API, while bytes flow client↔storage directly.
 
 **Decision:** A (Short-lived presigned GET URLs)
+
+**Revisions:**
+- 2026-12-23 — `S3_URL_TTL_SECONDS` tem teto de 604800 s (7 dias), o limite do SigV4: acima disso o `getSignedUrl` rejeita toda assinatura. O worker deixa de usar essa variável e assina a URL interna de ffprobe/ffmpeg com um TTL próprio de 900 s (`WORKER_PRESIGN_TTL_SECONDS`); cada tentativa do job assina uma URL nova, então o TTL só cobre um probe e uma extração de frame. Rationale: a review 3 (docs/revisions/revision-3-presign-ttl-unbounded.md) mostrou que o mesmo TTL servia ao playback e ao worker, e um valor fora da faixa quebrava um dos dois. A Option A continua a mesma.
 
 ---
 
