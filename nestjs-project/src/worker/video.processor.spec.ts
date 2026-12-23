@@ -30,6 +30,7 @@ function buildVideo(overrides: Partial<Video> = {}): Video {
     id: VIDEO_ID,
     public_id: PUBLIC_ID,
     storage_key: `videos/${PUBLIC_ID}`,
+    declared_mime_type: 'video/mp4',
     processing_status: VideoProcessingStatus.PROCESSING,
     ...overrides,
   } as Video;
@@ -256,6 +257,9 @@ describe('VideoProcessor', () => {
           'webm',
         ],
       ])('accepts %s', async (_label, probe, container) => {
+        videoRepository.findOneBy.mockResolvedValue(
+          buildVideo({ declared_mime_type: `video/${container}` }),
+        );
         ffmpegService.probe.mockResolvedValue(probe);
 
         await processor.process(buildJob());
@@ -313,6 +317,64 @@ describe('VideoProcessor', () => {
           expect(ffmpegService.extractFrame).not.toHaveBeenCalled();
         },
       );
+    });
+
+    describe('declared MIME type', () => {
+      const webmProbe = buildProbe({
+        formatName: 'matroska,webm',
+        video: 'vp9',
+        audio: 'opus',
+      });
+
+      it.each([
+        ['a WebM declared as video/mp4', webmProbe, 'video/mp4'],
+        ['an MP4 declared as video/webm', buildProbe({}), 'video/webm'],
+      ])(
+        'should reject %s as UNSUPPORTED_FORMAT without retry',
+        async (_label, probe, declaredMimeType) => {
+          videoRepository.findOneBy.mockResolvedValue(
+            buildVideo({ declared_mime_type: declaredMimeType }),
+          );
+          ffmpegService.probe.mockResolvedValue(probe);
+
+          await expect(processor.process(buildJob())).rejects.toBeInstanceOf(
+            UnrecoverableError,
+          );
+
+          expect(videoRepository.update).toHaveBeenCalledTimes(1);
+          expect(videoRepository.update).toHaveBeenCalledWith(
+            {
+              id: VIDEO_ID,
+              processing_status: VideoProcessingStatus.PROCESSING,
+            },
+            {
+              processing_status: VideoProcessingStatus.FAILED,
+              failure_reason: VideoFailureReason.UNSUPPORTED_FORMAT,
+            },
+          );
+          expect(ffmpegService.extractFrame).not.toHaveBeenCalled();
+          expect(storageService.putObject).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each([
+        ['an MP4 declared as video/mp4', buildProbe({}), 'video/mp4'],
+        ['a WebM declared as video/webm', webmProbe, 'video/webm'],
+      ])('should take %s to ready', async (_label, probe, declaredMimeType) => {
+        videoRepository.findOneBy.mockResolvedValue(
+          buildVideo({ declared_mime_type: declaredMimeType }),
+        );
+        ffmpegService.probe.mockResolvedValue(probe);
+
+        await processor.process(buildJob());
+
+        expect(videoRepository.update).toHaveBeenLastCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            processing_status: VideoProcessingStatus.READY,
+          }),
+        );
+      });
     });
 
     describe('thumbnail position', () => {

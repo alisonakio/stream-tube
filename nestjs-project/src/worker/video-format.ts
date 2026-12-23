@@ -1,6 +1,28 @@
+import type { ALLOWED_VIDEO_MIME_TYPES } from '../videos/videos.constants';
 import type { ProbeResult, ProbeStream } from './ffmpeg.service';
 
 export type AcceptedContainer = 'mp4' | 'webm';
+
+/**
+ * MIME type an upload must declare for each container. The object keeps the
+ * declared Content-Type (it is never rewritten), so a mismatch would be served
+ * with the wrong type.
+ */
+const CONTAINER_MIME_TYPES: Record<
+  AcceptedContainer,
+  (typeof ALLOWED_VIDEO_MIME_TYPES)[number]
+> = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+};
+
+/** Whether the detected container is the one the upload declared. */
+export function matchesDeclaredMimeType(
+  container: AcceptedContainer,
+  declaredMimeType: string,
+): boolean {
+  return CONTAINER_MIME_TYPES[container] === declaredMimeType;
+}
 
 export interface AcceptedFormat {
   container: AcceptedContainer;

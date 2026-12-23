@@ -18,7 +18,11 @@ import {
 import type { ProcessVideoJobData } from '../videos/video-processing.queue';
 import { FfmpegService, type ProbeResult } from './ffmpeg.service';
 import { StuckVideosSweeper } from './stuck-videos.sweeper';
-import { type AcceptedFormat, matchAllowedFormat } from './video-format';
+import {
+  type AcceptedFormat,
+  matchAllowedFormat,
+  matchesDeclaredMimeType,
+} from './video-format';
 import {
   THUMBNAIL_CONTENT_TYPE,
   THUMBNAIL_KEY_PREFIX,
@@ -118,6 +122,12 @@ export class VideoProcessor extends WorkerHost {
       await this.markFailed(video.id, VideoFailureReason.UNSUPPORTED_FORMAT);
       throw new UnrecoverableError(
         `Video ${video.id} is outside the format allowlist`,
+      );
+    }
+    if (!matchesDeclaredMimeType(format.container, video.declared_mime_type)) {
+      await this.markFailed(video.id, VideoFailureReason.UNSUPPORTED_FORMAT);
+      throw new UnrecoverableError(
+        `Video ${video.id} is ${format.container} but was declared ${video.declared_mime_type}`,
       );
     }
 

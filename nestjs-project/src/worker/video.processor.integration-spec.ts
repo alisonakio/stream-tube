@@ -182,6 +182,27 @@ describe('VideoProcessor (integration)', () => {
     ).toBeNull();
   }, 30000);
 
+  it('fails a WebM VP9/Opus declared as video/mp4 with UNSUPPORTED_FORMAT and no retry', async () => {
+    const video = await createProcessingVideo(fixtures.webm, 'video/mp4');
+
+    await expect(processor.process(buildJob(video.id))).rejects.toBeInstanceOf(
+      UnrecoverableError,
+    );
+
+    const row = await videoRepository.findOneByOrFail({ id: video.id });
+    expect(row).toMatchObject({
+      processing_status: VideoProcessingStatus.FAILED,
+      failure_reason: VideoFailureReason.UNSUPPORTED_FORMAT,
+      thumbnail_key: null,
+    });
+    expect(
+      await storageService.headObject(`thumbnails/${video.public_id}.jpg`),
+    ).toBeNull();
+    // The object keeps the declared Content-Type: it is never rewritten
+    const object = await storageService.headObject(video.storage_key);
+    expect(object?.contentType).toBe('video/mp4');
+  }, 30000);
+
   it('fails an unreadable object with PROBE_FAILED once the attempts are exhausted', async () => {
     const video = await createProcessingVideo(
       Buffer.from('not a video at all'),
