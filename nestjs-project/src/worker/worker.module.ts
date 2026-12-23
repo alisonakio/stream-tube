@@ -5,7 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Channel } from '../channels/entities/channel.entity';
 import databaseConfig from '../config/database.config';
 import { envValidationSchema } from '../config/env.validation';
-import queueConfig from '../config/queue.config';
+import queueConfig, { buildBullRootOptions } from '../config/queue.config';
 import storageConfig from '../config/storage.config';
 import { StorageModule } from '../storage/storage.module';
 import { User } from '../users/entities/user.entity';
@@ -43,10 +43,7 @@ import { VideoProcessor } from './video.processor';
     }),
     BullModule.forRootAsync({
       inject: [queueConfig.KEY],
-      useFactory: (queue: ConfigType<typeof queueConfig>) => ({
-        connection: { host: queue.host, port: queue.port },
-        prefix: queue.prefix,
-      }),
+      useFactory: buildBullRootOptions,
     }),
     BullModule.registerQueue({ name: VIDEO_PROCESSING_QUEUE }),
     TypeOrmModule.forFeature([Video]),

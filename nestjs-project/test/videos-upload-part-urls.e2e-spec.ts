@@ -1,16 +1,15 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
-import { request as httpRequest } from 'http';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource, Repository } from 'typeorm';
 import { AppModule } from '../src/app.module';
-import { AuthService } from '../src/auth/auth.service';
-import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
-import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
+import { configureApp } from '../src/app.setup';
 import { StorageService } from '../src/storage/storage.service';
 import { cleanAllTables } from '../src/test/create-test-data-source';
+import { registerConfirmAndLogin } from '../src/test/e2e-auth';
+import { putSignedUrl } from '../src/test/signed-put';
 import {
   Video,
   VideoProcessingStatus,
@@ -27,44 +26,6 @@ const PASSWORD = 'password123';
 const VIDEO_SIZE_BYTES = 52428800;
 const PART_SIZE_BYTES = 16777216;
 
-interface PutResult {
-  status: number;
-  etag: string | undefined;
-}
-
-/**
- * PUTs a part to a URL signed for S3_PUBLIC_ENDPOINT from inside the
- * container: the TCP connection goes to S3_ENDPOINT while the Host header
- * keeps the public host the signature covers — the bytes a browser sends.
- */
-function putSignedPart(signedUrl: string, body: Buffer): Promise<PutResult> {
-  const target = new URL(signedUrl);
-  const internal = new URL(process.env.S3_ENDPOINT!);
-  return new Promise((resolve, reject) => {
-    const req = httpRequest(
-      {
-        hostname: internal.hostname,
-        port: internal.port,
-        method: 'PUT',
-        path: `${target.pathname}${target.search}`,
-        headers: { Host: target.host, 'Content-Length': String(body.length) },
-      },
-      (res) => {
-        res.resume();
-        res.on('end', () =>
-          resolve({
-            status: res.statusCode ?? 0,
-            etag: res.headers.etag,
-          }),
-        );
-        res.on('error', reject);
-      },
-    );
-    req.on('error', reject);
-    req.end(body);
-  });
-}
-
 describe('videos-upload-part-urls', () => {
   let app: INestApplication<App>;
   let dataSource: DataSource;
@@ -80,17 +41,7 @@ describe('videos-upload-part-urls', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        forbidNonWhitelisted: true,
-        transform: true,
-      }),
-    );
-    app.useGlobalFilters(
-      new DomainExceptionFilter(),
-      new ValidationExceptionFilter(),
-    );
+    configureApp(app);
     await app.init();
 
     dataSource = moduleFixture.get(DataSource);
@@ -106,8 +57,8 @@ describe('videos-upload-part-urls', () => {
   beforeEach(async () => {
     await cleanAllTables(dataSource);
     throttlerStorage.storage.clear();
-    ownerToken = await registerConfirmAndLogin(OWNER_EMAIL, PASSWORD);
-    otherToken = await registerConfirmAndLogin(OTHER_EMAIL, PASSWORD);
+    ownerToken = await registerConfirmAndLogin(app, OWNER_EMAIL, PASSWORD);
+    otherToken = await registerConfirmAndLogin(app, OTHER_EMAIL, PASSWORD);
 
     const res = await request(app.getHttpServer())
       .post('/videos')
@@ -132,33 +83,6 @@ describe('videos-upload-part-urls', () => {
     }
   });
 
-  async function registerConfirmAndLogin(
-    email: string,
-    password: string,
-  ): Promise<string> {
-    const mailService = app.get(AuthService)['mailService'];
-    let confirmationToken = '';
-    jest
-      .spyOn(mailService, 'sendConfirmationEmail')
-      .mockImplementationOnce((_e: string, _n: string, t: string) => {
-        confirmationToken = t;
-        return Promise.resolve();
-      });
-    await request(app.getHttpServer())
-      .post('/auth/register')
-      .send({ email, password })
-      .expect(201);
-    await request(app.getHttpServer())
-      .get('/auth/confirm-email')
-      .query({ token: confirmationToken })
-      .expect(204);
-    const res = await request(app.getHttpServer())
-      .post('/auth/login')
-      .send({ email, password })
-      .expect(200);
-    return bodyOf(res).access_token as string;
-  }
-
   function signParts(token: string, partNumbers: unknown): request.Test {
     return request(app.getHttpServer())
       .post(`/videos/${videoId}/upload/part-urls`)
@@ -181,7 +105,7 @@ describe('videos-upload-part-urls', () => {
     expect(Number.isInteger(payload.expires_in)).toBe(true);
     expect(payload.expires_in).toBeGreaterThan(0);
 
-    const put = await putSignedPart(
+    const put = await putSignedUrl(
       parts[0].url,
       Buffer.alloc(PART_SIZE_BYTES, 1),
     );

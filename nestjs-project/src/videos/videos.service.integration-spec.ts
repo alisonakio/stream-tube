@@ -22,7 +22,8 @@ import {
 } from './entities/video.entity';
 import { PROCESS_VIDEO_JOB, VIDEO_PROCESSING_QUEUE } from './videos.constants';
 import { VideosModule } from './videos.module';
-import { type ProcessVideoJobData, VideosService } from './videos.service';
+import type { ProcessVideoJobData } from './video-processing.queue';
+import { VideosService } from './videos.service';
 
 /** Own prefix so these jobs never reach a running video-worker. */
 const TEST_QUEUE_PREFIX = 'test-videos-integration';

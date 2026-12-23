@@ -27,8 +27,9 @@ import {
   PROCESS_VIDEO_JOB,
   VIDEO_PROCESSING_QUEUE,
 } from '../videos/videos.constants';
-import type { ProcessVideoJobData } from '../videos/videos.service';
+import type { ProcessVideoJobData } from '../videos/video-processing.queue';
 import { StuckVideosSweeper } from './stuck-videos.sweeper';
+import { createRawS3Client } from '../test/raw-s3-client';
 
 /** Own prefix so these jobs never reach a running video-worker. */
 const TEST_QUEUE_PREFIX = 'test-stuck-videos-sweeper';
@@ -81,15 +82,7 @@ describe('StuckVideosSweeper (integration)', () => {
 
     const config = storageConfig();
     bucket = config.bucket;
-    rawClient = new S3Client({
-      endpoint: config.endpoint,
-      region: config.region,
-      forcePathStyle: true,
-      credentials: {
-        accessKeyId: config.accessKey,
-        secretAccessKey: config.secretKey,
-      },
-    });
+    rawClient = createRawS3Client(config);
   }, 30000);
 
   afterAll(async () => {

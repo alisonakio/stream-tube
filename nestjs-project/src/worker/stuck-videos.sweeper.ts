@@ -18,12 +18,13 @@ import {
   VideoProcessingStatus,
 } from '../videos/entities/video.entity';
 import {
-  PROCESS_VIDEO_JOB,
-  PROCESS_VIDEO_JOB_OPTIONS,
+  enqueueProcessVideo,
+  type ProcessVideoJobData,
+} from '../videos/video-processing.queue';
+import {
   SWEEP_STUCK_VIDEOS_JOB,
   VIDEO_PROCESSING_QUEUE,
 } from '../videos/videos.constants';
-import type { ProcessVideoJobData } from '../videos/videos.service';
 import {
   SWEEP_BATCH_SIZE,
   SWEEP_INTERVAL_MS,
@@ -55,7 +56,7 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
     private readonly videoRepository: Repository<Video>,
     private readonly storageService: StorageService,
     @InjectQueue(VIDEO_PROCESSING_QUEUE)
-    private readonly processingQueue: Queue,
+    private readonly processingQueue: Queue<ProcessVideoJobData>,
     @Inject(queueConfig.KEY)
     private readonly config: ConfigType<typeof queueConfig>,
   ) {}
@@ -124,8 +125,7 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
     );
 
     for (const video of videos) {
-      const job = await this.processingQueue.getJob(video.id);
-      const state = job ? await job.getState() : 'unknown';
+      const state = await this.processingQueue.getJobState(video.id);
 
       if (PENDING_JOB_STATES.has(state)) {
         continue;
@@ -141,15 +141,11 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
         continue;
       }
       // A leftover completed job would swallow the publish (same jobId)
-      if (job && state === 'completed') {
-        await job.remove();
+      if (state === 'completed') {
+        await this.processingQueue.remove(video.id);
       }
       this.logger.warn(`Re-publishing processing of video ${video.id}`);
-      await this.processingQueue.add(
-        PROCESS_VIDEO_JOB,
-        { videoId: video.id } satisfies ProcessVideoJobData,
-        { ...PROCESS_VIDEO_JOB_OPTIONS, jobId: video.id },
-      );
+      await enqueueProcessVideo(this.processingQueue, video.id);
     }
   }
 
@@ -158,6 +154,8 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
     cutoff: Date,
   ): Promise<Video[]> {
     return this.videoRepository.find({
+      // The sweep only needs what it aborts, updates and re-publishes by
+      select: { id: true, storage_key: true, multipart_upload_id: true },
       where: { processing_status: status, updated_at: LessThan(cutoff) },
       order: { updated_at: 'ASC' },
       take: SWEEP_BATCH_SIZE,

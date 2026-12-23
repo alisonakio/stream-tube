@@ -6,6 +6,7 @@ import { request as httpRequest } from 'http';
 import storageConfig from '../config/storage.config';
 import { StorageModule } from './storage.module';
 import { StorageService } from './storage.service';
+import { createRawS3Client } from '../test/raw-s3-client';
 
 const MIB = 1024 * 1024;
 const PART_1_SIZE = 5 * MIB; // S3/MinIO minimum for every part but the last
@@ -82,15 +83,7 @@ describe('StorageService (integration)', () => {
     storage = module.get(StorageService);
 
     const config = storageConfig();
-    rawClient = new S3Client({
-      endpoint: config.endpoint,
-      region: config.region,
-      forcePathStyle: true,
-      credentials: {
-        accessKeyId: config.accessKey,
-        secretAccessKey: config.secretKey,
-      },
-    });
+    rawClient = createRawS3Client(config);
   });
 
   afterAll(async () => {

@@ -24,7 +24,7 @@ import {
   VideoProcessingStatus,
 } from '../videos/entities/video.entity';
 import { generatePublicId } from '../videos/public-id.util';
-import type { ProcessVideoJobData } from '../videos/videos.service';
+import type { ProcessVideoJobData } from '../videos/video-processing.queue';
 import { FfmpegService } from './ffmpeg.service';
 import { StuckVideosSweeper } from './stuck-videos.sweeper';
 import { VideoProcessor } from './video.processor';
