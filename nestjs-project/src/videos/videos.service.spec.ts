@@ -167,7 +167,10 @@ describe('VideosService', () => {
     update: jest.fn(),
     delete: jest.fn(),
     findOne: jest.fn<Promise<Video | null>, [unknown]>(),
+    manager: { transaction: jest.fn() },
   };
+  /** The repository bound to the transaction's EntityManager. */
+  const txRepository = { delete: jest.fn() };
   const channelsService = { findByUserId: jest.fn() };
   const storageService = {
     createMultipartUpload: jest.fn(),
@@ -812,35 +815,69 @@ describe('VideosService', () => {
   });
 
   describe('abortUpload', () => {
+    const noSuchUpload = Object.assign(new Error('gone'), {
+      name: 'NoSuchUpload',
+    });
+
     beforeEach(() => {
       storageService.abortMultipartUpload.mockResolvedValue(undefined);
-      videoRepository.delete.mockResolvedValue({ affected: 1 });
-    });
-
-    it('should abort the multipart upload and delete the draft', async () => {
-      videoRepository.findOne.mockResolvedValue(buildVideo());
-
-      await service.abortUpload(USER_ID, PUBLIC_ID);
-
-      expect(storageService.abortMultipartUpload).toHaveBeenCalledWith(
-        STORAGE_KEY,
-        UPLOAD_ID,
+      storageService.deleteObject.mockResolvedValue(undefined);
+      txRepository.delete.mockResolvedValue({ affected: 1 });
+      videoRepository.manager.transaction.mockImplementation(
+        (run: (manager: unknown) => Promise<void>) =>
+          run({ getRepository: () => txRepository }),
       );
-      expect(videoRepository.delete).toHaveBeenCalledWith({
-        id: 'video-uuid',
-        processing_status: VideoProcessingStatus.UPLOADING,
-      });
     });
 
-    it('should call the storage before deleting the row', async () => {
-      videoRepository.findOne.mockResolvedValue(buildVideo());
+    describe.each([
+      ['succeeds', () => Promise.resolve()],
+      ['answers NoSuchUpload', () => Promise.reject(noSuchUpload)],
+    ])('when the storage abort %s', (_case, abortInStorage) => {
+      beforeEach(() => {
+        videoRepository.findOne.mockResolvedValue(buildVideo());
+        storageService.abortMultipartUpload.mockImplementation(abortInStorage);
+      });
 
-      await service.abortUpload(USER_ID, PUBLIC_ID);
+      it('should delete the row and then the object in one transaction', async () => {
+        await service.abortUpload(USER_ID, PUBLIC_ID);
 
-      const [abortOrder] =
-        storageService.abortMultipartUpload.mock.invocationCallOrder;
-      const [deleteOrder] = videoRepository.delete.mock.invocationCallOrder;
-      expect(abortOrder).toBeLessThan(deleteOrder);
+        expect(storageService.abortMultipartUpload).toHaveBeenCalledWith(
+          STORAGE_KEY,
+          UPLOAD_ID,
+        );
+        expect(videoRepository.manager.transaction).toHaveBeenCalledTimes(1);
+        expect(txRepository.delete).toHaveBeenCalledWith({
+          id: 'video-uuid',
+          processing_status: VideoProcessingStatus.UPLOADING,
+        });
+        expect(storageService.deleteObject).toHaveBeenCalledWith(STORAGE_KEY);
+        const [abortOrder] =
+          storageService.abortMultipartUpload.mock.invocationCallOrder;
+        const [rowOrder] = txRepository.delete.mock.invocationCallOrder;
+        const [objectOrder] =
+          storageService.deleteObject.mock.invocationCallOrder;
+        expect(abortOrder).toBeLessThan(rowOrder);
+        expect(rowOrder).toBeLessThan(objectOrder);
+      });
+
+      it('should answer INVALID_UPLOAD_STATE and keep the object when the video left uploading', async () => {
+        txRepository.delete.mockResolvedValue({ affected: 0 });
+
+        await expect(
+          service.abortUpload(USER_ID, PUBLIC_ID),
+        ).rejects.toBeInstanceOf(InvalidUploadStateException);
+        expect(storageService.deleteObject).not.toHaveBeenCalled();
+      });
+
+      it('should fail the transaction when the object cannot be deleted', async () => {
+        const failure = new Error('storage down');
+        storageService.deleteObject.mockRejectedValue(failure);
+
+        // Rejecting from inside the callback is what rolls the row delete back
+        await expect(service.abortUpload(USER_ID, PUBLIC_ID)).rejects.toBe(
+          failure,
+        );
+      });
     });
 
     it.each([
@@ -858,7 +895,7 @@ describe('VideosService', () => {
           service.abortUpload(USER_ID, PUBLIC_ID),
         ).rejects.toBeInstanceOf(InvalidUploadStateException);
         expect(storageService.abortMultipartUpload).not.toHaveBeenCalled();
-        expect(videoRepository.delete).not.toHaveBeenCalled();
+        expect(videoRepository.manager.transaction).not.toHaveBeenCalled();
       },
     );
 
@@ -869,10 +906,10 @@ describe('VideosService', () => {
         service.abortUpload(USER_ID, PUBLIC_ID),
       ).rejects.toBeInstanceOf(VideoNotFoundException);
       expect(storageService.abortMultipartUpload).not.toHaveBeenCalled();
-      expect(videoRepository.delete).not.toHaveBeenCalled();
+      expect(videoRepository.manager.transaction).not.toHaveBeenCalled();
     });
 
-    it('should keep the row when the storage fails to abort', async () => {
+    it('should keep the row and the object when the storage fails to abort', async () => {
       videoRepository.findOne.mockResolvedValue(buildVideo());
       const failure = new Error('storage down');
       storageService.abortMultipartUpload.mockRejectedValue(failure);
@@ -880,30 +917,8 @@ describe('VideosService', () => {
       await expect(service.abortUpload(USER_ID, PUBLIC_ID)).rejects.toBe(
         failure,
       );
-      expect(videoRepository.delete).not.toHaveBeenCalled();
-    });
-
-    it('should still delete the draft when the storage no longer knows the upload', async () => {
-      videoRepository.findOne.mockResolvedValue(buildVideo());
-      storageService.abortMultipartUpload.mockRejectedValue(
-        Object.assign(new Error('gone'), { name: 'NoSuchUpload' }),
-      );
-
-      await service.abortUpload(USER_ID, PUBLIC_ID);
-
-      expect(videoRepository.delete).toHaveBeenCalledWith({
-        id: 'video-uuid',
-        processing_status: VideoProcessingStatus.UPLOADING,
-      });
-    });
-
-    it('should answer INVALID_UPLOAD_STATE when the video left uploading before the delete', async () => {
-      videoRepository.findOne.mockResolvedValue(buildVideo());
-      videoRepository.delete.mockResolvedValue({ affected: 0 });
-
-      await expect(
-        service.abortUpload(USER_ID, PUBLIC_ID),
-      ).rejects.toBeInstanceOf(InvalidUploadStateException);
+      expect(videoRepository.manager.transaction).not.toHaveBeenCalled();
+      expect(storageService.deleteObject).not.toHaveBeenCalled();
     });
 
     it('should fail loudly when an uploading video has no upload id', async () => {
@@ -914,7 +929,7 @@ describe('VideosService', () => {
       await expect(service.abortUpload(USER_ID, PUBLIC_ID)).rejects.toThrow(
         'without an upload id',
       );
-      expect(videoRepository.delete).not.toHaveBeenCalled();
+      expect(videoRepository.manager.transaction).not.toHaveBeenCalled();
     });
   });
 

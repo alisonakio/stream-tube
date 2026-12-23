@@ -599,7 +599,7 @@ Deliver upload e processamento de vídeos: serviço de armazenamento de arquivos
 
 ---
 
-### SI-03.20 (amendment of SI-03.7) — abortUpload apaga o objeto completo quando o storage responde NoSuchUpload
+### SI-03.20 (amendment of SI-03.7) — abortUpload apaga também o objeto completo
 
 **Route:** DELETE /videos/:id/upload
 **Test Specs:** see `nestjs-project/specs/videos-upload-abort-orphan-object.plan.md`
@@ -609,14 +609,14 @@ Deliver upload e processamento de vídeos: serviço de armazenamento de arquivos
 
 **Technical actions:**
 
-1. Em `VideosService.abortUpload`, quando `abortMultipartUpload` responder `NoSuchUpload`, rodar numa mesma transação, nesta ordem: o delete condicional da linha (`processing_status = uploading`) e `StorageService.deleteObject` na `storage_key`. Se `affected === 0`, lançar `InvalidUploadStateException` (409) sem chamar o storage; se `deleteObject` falhar, a transação é desfeita e o erro sobe, deixando a linha para nova tentativa. Não usar `headObject`: o `DeleteObject` é idempotente (per `phase-03-videos/TD-11` revision 2026-12-23, `phase-03-videos/TD-10` revisions 2026-12-23)
-2. O caminho em que o abort no storage dá certo continua igual: abort e depois o delete condicional da linha
+1. Em `VideosService.abortUpload`, depois de `abortMultipartUpload`, com sucesso ou com `NoSuchUpload`, rodar sempre numa mesma transação, nesta ordem: o delete condicional da linha (`processing_status = uploading`) e `StorageService.deleteObject` na `storage_key`. Se `affected === 0`, lançar `InvalidUploadStateException` (409) sem chamar o `deleteObject`; se `deleteObject` falhar, a transação é desfeita e o erro sobe, deixando a linha para nova tentativa. Não usar `headObject`: o `DeleteObject` é idempotente (per `phase-03-videos/TD-11` revision 2026-12-23, `phase-03-videos/TD-10` revisions 2026-12-23)
+2. Qualquer outro erro do `abortMultipartUpload` sobe antes da transação e a linha fica. A limpeza não depende de `NoSuchUpload`, porque o MinIO responde sucesso ao abort de um upload já concluído
 
 **Tests:**
 
 | Artifact | Layer | Test file |
 |----------|-------|-----------|
-| `VideosService.abortUpload` | Unit: `NoSuchUpload` + `affected === 1` → `deleteObject` chamado; `NoSuchUpload` + `affected === 0` → 409 sem `deleteObject`; `deleteObject` falhando → erro sobe e a linha não é apagada; abort com sucesso não chama `deleteObject` | `src/videos/videos.service.spec.ts` |
+| `VideosService.abortUpload` | Unit: abort com sucesso ou `NoSuchUpload` + `affected === 1` → delete da linha e depois `deleteObject`, na mesma transação; `affected === 0` → 409 sem `deleteObject`; `deleteObject` falhando → a transação rejeita com o erro; outro erro do abort → sem transação | `src/videos/videos.service.spec.ts` |
 | `VideosService.abortUpload` | Integration: DB + MinIO reais — multipart já concluído no storage com a linha ainda `uploading` → depois do abort, nem a linha nem `videos/{public_id}` existem | `src/videos/videos.service.integration-spec.ts` |
 
 **Dependencies:** SI-03.7 — `abortUpload`; SI-03.14 — `completeUpload` condicional (a corrida com o abort depende dele); SI-03.2 — `deleteObject`
@@ -910,7 +910,7 @@ SI-03.20 — depends on SI-03.7 + SI-03.14 + SI-03.2
 - [ ] SI-03.17 — Sweeper pagina por keyset até esgotar
 - [ ] SI-03.18 — URLs de parte assinam o tamanho exato de cada parte
 - [ ] SI-03.19 — filename rejeita caracteres de controle e conta code points
-- [ ] SI-03.20 — abortUpload apaga o objeto completo quando o storage responde NoSuchUpload
+- [ ] SI-03.20 — abortUpload apaga também o objeto completo
 
 **Full test suites:**
 

@@ -302,6 +302,22 @@ describe('VideosService (integration)', () => {
       expect(await processingQueue.getJob(row.id)).toBeUndefined();
     });
 
+    it('removes the row and the object when aborting an upload the storage already completed', async () => {
+      const { userId, publicId, row, parts } = await uploadSinglePart();
+      // A complete that reached the storage but never got to the database
+      await storageService.completeMultipartUpload(
+        row.storage_key,
+        row.multipart_upload_id!,
+        parts,
+      );
+      expect(await storageService.headObject(row.storage_key)).not.toBeNull();
+
+      await videosService.abortUpload(userId, publicId);
+
+      expect(await videoRepository.findOneBy({ id: row.id })).toBeNull();
+      expect(await storageService.headObject(row.storage_key)).toBeNull();
+    });
+
     it('keeps the object and a single job when two calls complete concurrently', async () => {
       const { userId, publicId, row, parts } = await uploadSinglePart();
 

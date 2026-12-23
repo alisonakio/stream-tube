@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 18/20 completed
+**SIs:** 20/20 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -246,7 +246,11 @@
   - Com o `@Length` removido, o plugin deixa de inferir `minLength`/`maxLength` de `filename`; o limite está na descrição do campo.
   - `tsc --noEmit` e ESLint (arquivos do SI) passaram. A suíte completa não foi rodada; fica para a verificação final.
 
-### SI-03.20 (amendment of SI-03.7) — abortUpload apaga o objeto completo quando o storage responde NoSuchUpload
-- **Status:** pending
-- **Tests:** —
-- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (abortUpload com NoSuchUpload).
+### SI-03.20 (amendment of SI-03.7) — abortUpload apaga também o objeto completo
+- **Status:** completed
+- **Tests:** suíte completa: 373 unit/integração e 98 e2e passando
+- **Observations:**
+  - Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (abortUpload).
+  - **Mudança de plano (aprovada em 2026-12-23):** a primeira versão só apagava o objeto quando o abort respondia `NoSuchUpload`. O MinIO responde sucesso ao abort de um upload já concluído (e também de um `uploadId` inexistente), então o objeto continuava órfão. Agora o delete condicional da linha e o `deleteObject` rodam sempre, na mesma transação, depois do abort.
+  - A transação mantém uma conexão do banco e o lock da linha durante a chamada `deleteObject`.
+  - `tsc --noEmit` passou; ESLint e Prettier passaram em `src/videos` e `test`. O `npm run lint` do projeto inteiro não foi rodado; fica para a verificação final.
