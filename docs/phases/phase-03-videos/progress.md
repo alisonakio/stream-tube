@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 13/17 completed
+**SIs:** 14/17 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -177,9 +177,17 @@
   - `tsc --noEmit` passou. ESLint nos 4 arquivos alterados passou depois do `--fix` de formatação no spec unitário. A suíte completa não foi rodada; fica para a verificação final.
 
 ### SI-03.14 (amendment of SI-03.6) — completeUpload com transição condicional e releitura quando não afeta linhas
-- **Status:** pending
-- **Tests:** —
-- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-10 Revisions 2026-12-23 (both entries).
+- **Status:** completed
+- **Tests:** 94 passing (74 unit `videos.service.spec`, dos quais 6 novos da releitura; 8 integração `videos.service`, dos quais 2 novos; 5 e2e `videos-upload-complete-concurrency`, derivados da spec; 7 e2e `videos-upload-complete`, regressão do SI-03.6)
+- **Observations:**
+  - Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-10 Revisions 2026-12-23 (both entries).
+  - Preflight: `stat -c` não existe no macOS; as mtimes foram lidas com `stat -f %m`. Nenhuma spec ficou STALE (a maior diferença foi 422 s, dentro da janela de 10 min).
+  - A releitura fica num método privado (`settleLostTransition`). Se a releitura ainda encontrar `uploading` (não deveria acontecer, porque o update é condicionado a esse estado), lança `Error` genérico (500), tratado como invariante quebrada, como nos SIs anteriores.
+  - Caminho de `SIZE_MISMATCH`: o update para `failed` também ficou condicional, mas quando ele não afeta linhas o serviço não relê o vídeo e mantém o `UploadSizeMismatchException` (400). O objeto já foi apagado antes do update, e o ramo `processing` da releitura republicaria um job para um objeto que não existe mais. O plano não separa esse caso.
+  - O ramo `ready` do AC #4 já era barrado antes do storage (`requireUploadingUploadId` responde 409 sem tocar no objeto). A releitura cobre só o caso em que o vídeo vira `ready` entre o complete no storage e o update.
+  - Nos testes, a corrida é simulada com `mockImplementationOnce` em `StorageService.completeMultipartUpload`. Dentro do mock, o próprio método é chamado de novo, e essa chamada já cai na implementação real porque o Jest consome o "once" antes de executá-lo. Não usei `.bind`: com `strictBindCallApply: false` ele devolve `any`, o que quebra o ESLint (`no-unsafe-*`).
+  - O teste de duas chamadas concorrentes usa o MinIO real, sem barreira. Ele passou em todas as execuções, mas depende da ordem com que o MinIO atende os dois `CompleteMultipartUpload`. Se ficar instável, o caminho é sincronizar as duas chamadas no spy.
+  - `tsc --noEmit` passou e o ESLint ficou limpo nos 4 arquivos alterados, depois do `--fix` de formatação. A suíte completa não foi rodada; fica para a verificação final.
 
 ### SI-03.15 (amendment of SI-03.8 + SI-03.11) — Falha terminal apaga objeto e thumbnail
 - **Status:** pending

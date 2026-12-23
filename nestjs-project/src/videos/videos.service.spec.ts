@@ -419,6 +419,10 @@ describe('VideosService', () => {
       { partNumber: 2, etag: '"etag-2"' },
     ];
     const DECLARED_SIZE = 52_428_800;
+    const STILL_UPLOADING = {
+      id: 'video-uuid',
+      processing_status: VideoProcessingStatus.UPLOADING,
+    };
 
     function noSuchUpload(): Error {
       return Object.assign(new Error('gone'), { name: 'NoSuchUpload' });
@@ -431,6 +435,7 @@ describe('VideosService', () => {
       });
       storageService.deleteObject.mockResolvedValue(undefined);
       processingQueue.add.mockResolvedValue({ id: 'video-uuid' });
+      videoRepository.update.mockResolvedValue({ affected: 1 });
     });
 
     it('should complete the upload, flip to processing and queue a deduplicated job', async () => {
@@ -447,8 +452,9 @@ describe('VideosService', () => {
         UPLOAD_ID,
         PARTS,
       );
-      expect(videoRepository.update).toHaveBeenCalledWith('video-uuid', {
+      expect(videoRepository.update).toHaveBeenCalledWith(STILL_UPLOADING, {
         processing_status: VideoProcessingStatus.PROCESSING,
+        failure_reason: null,
         multipart_upload_id: null,
       });
       expect(processingQueue.add).toHaveBeenCalledWith(
@@ -526,8 +532,9 @@ describe('VideosService', () => {
       const result = await service.completeUpload(USER_ID, PUBLIC_ID, PARTS);
 
       expect(result.processing_status).toBe(VideoProcessingStatus.PROCESSING);
-      expect(videoRepository.update).toHaveBeenCalledWith('video-uuid', {
+      expect(videoRepository.update).toHaveBeenCalledWith(STILL_UPLOADING, {
         processing_status: VideoProcessingStatus.PROCESSING,
+        failure_reason: null,
         multipart_upload_id: null,
       });
       expect(processingQueue.add).toHaveBeenCalled();
@@ -568,12 +575,116 @@ describe('VideosService', () => {
         service.completeUpload(USER_ID, PUBLIC_ID, PARTS),
       ).rejects.toBeInstanceOf(UploadSizeMismatchException);
       expect(storageService.deleteObject).toHaveBeenCalledWith(STORAGE_KEY);
-      expect(videoRepository.update).toHaveBeenCalledWith('video-uuid', {
+      expect(videoRepository.update).toHaveBeenCalledWith(STILL_UPLOADING, {
         processing_status: VideoProcessingStatus.FAILED,
         failure_reason: VideoFailureReason.SIZE_MISMATCH,
         multipart_upload_id: null,
       });
       expect(processingQueue.add).not.toHaveBeenCalled();
+    });
+
+    describe('when the guarded update misses the row', () => {
+      beforeEach(() => {
+        videoRepository.update.mockResolvedValue({ affected: 0 });
+      });
+
+      it('should delete the completed object and throw InvalidUploadStateException when an abort removed the row', async () => {
+        videoRepository.findOne
+          .mockResolvedValueOnce(buildVideo())
+          .mockResolvedValueOnce(null);
+
+        await expect(
+          service.completeUpload(USER_ID, PUBLIC_ID, PARTS),
+        ).rejects.toBeInstanceOf(InvalidUploadStateException);
+        expect(videoRepository.findOne).toHaveBeenLastCalledWith({
+          where: { id: 'video-uuid' },
+        });
+        expect(storageService.deleteObject).toHaveBeenCalledWith(STORAGE_KEY);
+        expect(processingQueue.add).not.toHaveBeenCalled();
+      });
+
+      it('should delete the completed object and throw InvalidUploadStateException when the sweep failed the video', async () => {
+        videoRepository.findOne
+          .mockResolvedValueOnce(buildVideo())
+          .mockResolvedValueOnce(
+            buildVideo({
+              processing_status: VideoProcessingStatus.FAILED,
+              failure_reason: VideoFailureReason.UPLOAD_ABANDONED,
+              multipart_upload_id: null,
+            }),
+          );
+
+        await expect(
+          service.completeUpload(USER_ID, PUBLIC_ID, PARTS),
+        ).rejects.toBeInstanceOf(InvalidUploadStateException);
+        expect(storageService.deleteObject).toHaveBeenCalledWith(STORAGE_KEY);
+        expect(processingQueue.add).not.toHaveBeenCalled();
+      });
+
+      it('should keep the object and re-publish the job when a concurrent complete already moved it to processing', async () => {
+        videoRepository.findOne
+          .mockResolvedValueOnce(buildVideo())
+          .mockResolvedValueOnce(
+            buildVideo({
+              processing_status: VideoProcessingStatus.PROCESSING,
+              multipart_upload_id: null,
+            }),
+          );
+
+        const result = await service.completeUpload(USER_ID, PUBLIC_ID, PARTS);
+
+        expect(result).toEqual({
+          id: PUBLIC_ID,
+          processing_status: VideoProcessingStatus.PROCESSING,
+        });
+        expect(storageService.deleteObject).not.toHaveBeenCalled();
+        expect(processingQueue.add).toHaveBeenCalledTimes(1);
+        expect(processingQueue.add).toHaveBeenCalledWith(
+          PROCESS_VIDEO_JOB,
+          { videoId: 'video-uuid' },
+          expect.objectContaining({ jobId: 'video-uuid' }),
+        );
+      });
+
+      it('should keep the object and throw InvalidUploadStateException when the video is already ready', async () => {
+        videoRepository.findOne
+          .mockResolvedValueOnce(buildVideo())
+          .mockResolvedValueOnce(
+            buildVideo({
+              processing_status: VideoProcessingStatus.READY,
+              multipart_upload_id: null,
+            }),
+          );
+
+        await expect(
+          service.completeUpload(USER_ID, PUBLIC_ID, PARTS),
+        ).rejects.toBeInstanceOf(InvalidUploadStateException);
+        expect(storageService.deleteObject).not.toHaveBeenCalled();
+        expect(processingQueue.add).not.toHaveBeenCalled();
+      });
+
+      it('should fail loudly when the re-read still finds the video uploading', async () => {
+        videoRepository.findOne.mockResolvedValue(buildVideo());
+
+        await expect(
+          service.completeUpload(USER_ID, PUBLIC_ID, PARTS),
+        ).rejects.toThrow('still uploading');
+        expect(storageService.deleteObject).not.toHaveBeenCalled();
+        expect(processingQueue.add).not.toHaveBeenCalled();
+      });
+
+      it('should still throw UploadSizeMismatchException without re-reading when the size differs', async () => {
+        videoRepository.findOne.mockResolvedValue(buildVideo());
+        storageService.headObject.mockResolvedValue({
+          contentLength: DECLARED_SIZE - 1,
+        });
+
+        await expect(
+          service.completeUpload(USER_ID, PUBLIC_ID, PARTS),
+        ).rejects.toBeInstanceOf(UploadSizeMismatchException);
+        expect(storageService.deleteObject).toHaveBeenCalledWith(STORAGE_KEY);
+        expect(videoRepository.findOne).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('should throw VideoNotFoundException for a video the caller does not own', async () => {
