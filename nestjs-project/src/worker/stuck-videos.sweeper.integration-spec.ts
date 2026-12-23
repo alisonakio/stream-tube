@@ -30,6 +30,7 @@ import {
 import type { ProcessVideoJobData } from '../videos/video-processing.queue';
 import { StuckVideosSweeper } from './stuck-videos.sweeper';
 import { createRawS3Client } from '../test/raw-s3-client';
+import { SWEEP_BATCH_SIZE } from './worker.constants';
 
 /** Own prefix so these jobs never reach a running video-worker. */
 const TEST_QUEUE_PREFIX = 'test-stuck-videos-sweeper';
@@ -451,5 +452,125 @@ describe('StuckVideosSweeper (integration)', () => {
       ]),
     );
     expect(await processingQueue.getJobCounts('wait')).toEqual({ wait: 1 });
+  });
+
+  describe('keyset paging', () => {
+    /**
+     * A full page of skipped candidates, all with the same `updated_at` so
+     * the `id` tiebreaker is what moves the cursor inside them.
+     */
+    async function createSkippedPage(
+      status: VideoProcessingStatus,
+    ): Promise<Video[]> {
+      const n = ++userCounter;
+      const user = await dataSource.getRepository(User).save({
+        email: `sweeper_${n}@example.com`,
+        password: 'hashed',
+      });
+      const channel = await dataSource.getRepository(Channel).save({
+        name: `sweeper${n}`,
+        nickname: `sweeper_${n}`,
+        user_id: user.id,
+      });
+      const videos = await videoRepository.save(
+        Array.from({ length: SWEEP_BATCH_SIZE }, () => {
+          const publicId = generatePublicId();
+          return videoRepository.create({
+            public_id: publicId,
+            channel_id: channel.id,
+            title: 'Fixture',
+            original_filename: 'fixture.mp4',
+            declared_size_bytes: '1024',
+            declared_mime_type: 'video/mp4',
+            processing_status: status,
+            storage_key: `videos/${publicId}`,
+            multipart_upload_id:
+              status === VideoProcessingStatus.UPLOADING
+                ? `fake-upload-${publicId}`
+                : null,
+          });
+        }),
+      );
+      // Older than the single candidate each test adds after them
+      await dataSource.query(
+        `UPDATE videos SET updated_at = now() - interval '26 hours' WHERE channel_id = $1`,
+        [channel.id],
+      );
+      return videos;
+    }
+
+    it('should re-publish a stuck processing video behind a full page of pending jobs', async () => {
+      const pending = await createSkippedPage(VideoProcessingStatus.PROCESSING);
+      await processingQueue.addBulk(
+        pending.map((video) => ({
+          name: PROCESS_VIDEO_JOB,
+          data: { videoId: video.id },
+          opts: { jobId: video.id },
+        })),
+      );
+      const orphaned = await createVideo(
+        VideoProcessingStatus.PROCESSING,
+        STALE_AGE,
+      );
+
+      await sweeper.sweep();
+
+      const job = await processingQueue.getJob(orphaned.id);
+      expect(job?.data).toEqual({ videoId: orphaned.id });
+      expect(await job?.getState()).toBe('waiting');
+      expect(await processingQueue.getJobCounts('wait')).toEqual({
+        wait: SWEEP_BATCH_SIZE + 1,
+      });
+    });
+
+    it('should fail an abandoned upload behind a full page of failing aborts', async () => {
+      await createSkippedPage(VideoProcessingStatus.UPLOADING);
+      // Only the page carries an upload id, so only its aborts hit the spy
+      const abort = jest
+        .spyOn(storageService, 'abortMultipartUpload')
+        .mockRejectedValue(
+          Object.assign(new Error('storage down'), {
+            name: 'ServiceUnavailable',
+          }),
+        );
+      const abandoned = await createVideo(
+        VideoProcessingStatus.UPLOADING,
+        STALE_AGE,
+      );
+
+      await sweeper.sweep();
+
+      expect(abort).toHaveBeenCalledTimes(SWEEP_BATCH_SIZE);
+      const row = await videoRepository.findOneByOrFail({ id: abandoned.id });
+      expect(row.processing_status).toBe(VideoProcessingStatus.FAILED);
+      expect(row.failure_reason).toBe(VideoFailureReason.UPLOAD_ABANDONED);
+      expect(
+        await videoRepository.countBy({
+          processing_status: VideoProcessingStatus.UPLOADING,
+        }),
+      ).toBe(SWEEP_BATCH_SIZE);
+    });
+
+    it('should reach the same final state when it pages twice in a row', async () => {
+      const pending = await createSkippedPage(VideoProcessingStatus.PROCESSING);
+      await processingQueue.addBulk(
+        pending.map((video) => ({
+          name: PROCESS_VIDEO_JOB,
+          data: { videoId: video.id },
+          opts: { jobId: video.id },
+        })),
+      );
+      await createVideo(VideoProcessingStatus.PROCESSING, STALE_AGE);
+
+      await sweeper.sweep();
+      const afterFirst = await videoRepository.find({ order: { id: 'ASC' } });
+      await sweeper.sweep();
+      const afterSecond = await videoRepository.find({ order: { id: 'ASC' } });
+
+      expect(afterSecond).toEqual(afterFirst);
+      expect(await processingQueue.getJobCounts('wait')).toEqual({
+        wait: SWEEP_BATCH_SIZE + 1,
+      });
+    });
   });
 });

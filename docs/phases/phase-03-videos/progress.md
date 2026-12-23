@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 16/17 completed
+**SIs:** 17/17 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -216,6 +216,14 @@
   - `tsc --noEmit` passou; ESLint limpo nos 2 arquivos depois do `--fix` de formatação no spec. A suíte completa não foi rodada; fica para a verificação final.
 
 ### SI-03.17 (amendment of SI-03.11) — Sweeper pagina por keyset até esgotar
-- **Status:** pending
-- **Tests:** —
-- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (item 3).
+- **Status:** completed
+- **Tests:** 14 passing (integração `stuck-videos.sweeper`, dos quais 3 novos de paginação por keyset)
+- **Observations:**
+  - Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (item 3).
+  - Preflight: `stat -c` não existe no macOS; as mtimes foram lidas com `stat -f %m`. Nenhuma spec ficou STALE (maior diferença 422 s). O SI-03.17 não tem `**Test Specs:**`.
+  - `findStale` virou um async generator que pagina com QueryBuilder (`getRawMany`), ordenando por `updated_at, id` e filtrando a próxima página por `(updated_at, id) > (cursor)`. Termina quando uma página vem menor que `SWEEP_BATCH_SIZE`. O TD-11 também permitia excluir os registros pulados da consulta; segui a opção do plano (keyset).
+  - O `updated_at` do cursor é lido como texto (`CAST(... AS text)`) e convertido de volta para `timestamptz` na comparação. Um `Date` do JS perde os microssegundos do Postgres. Com o cursor truncado, a última linha da página voltaria a ser maior que ele e a varredura entraria em loop.
+  - Não houve migration: o índice (`processing_status`, `updated_at`) continua igual, e o `id` entrou só na ordenação, como pede o plano.
+  - Os testes criam uma página inteira (`SWEEP_BATCH_SIZE` = 100) de registros pulados, todos com o mesmo `updated_at`, para exercitar o desempate por `id`. Os cenários são: jobs pendentes em `processing` (o AC do plano), aborts falhando em `uploading` e duas execuções seguidas. No cenário de abort, o vídeo candidato não tem multipart, para que o spy só precise rejeitar (sem `.bind`, como nos SIs 03.14 e 03.15).
+  - Consultei o context7 (TypeORM 0.3.28, `orderBy`/`addOrderBy`/`getRawMany`).
+  - `tsc --noEmit` passou. O ESLint ficou limpo nos 3 arquivos alterados depois de corrigir uma variável de desestruturação não usada. A suíte completa não foi rodada; fica para a verificação final.

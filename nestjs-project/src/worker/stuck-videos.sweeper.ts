@@ -8,7 +8,7 @@ import {
 import type { ConfigType } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Queue } from 'bullmq';
-import { LessThan, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import queueConfig from '../config/queue.config';
 import { isNoSuchUploadError } from '../storage/storage.errors';
 import { StorageService } from '../storage/storage.service';
@@ -84,12 +84,10 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
 
   private async failAbandonedUploads(now: Date): Promise<void> {
     const cutoff = new Date(now.getTime() - this.config.uploadWindowMs);
-    const videos = await this.findStale(
+    for await (const video of this.findStale(
       VideoProcessingStatus.UPLOADING,
       cutoff,
-    );
-
-    for (const video of videos) {
+    )) {
       if (video.multipart_upload_id) {
         try {
           await this.storageService.abortMultipartUpload(
@@ -123,7 +121,7 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
     }
   }
 
-  private async hasStoredObject(video: Video): Promise<boolean> {
+  private async hasStoredObject(video: StaleVideo): Promise<boolean> {
     try {
       return (await this.storageService.headObject(video.storage_key)) !== null;
     } catch (error) {
@@ -138,12 +136,10 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
 
   private async recoverStuckProcessing(now: Date): Promise<void> {
     const cutoff = new Date(now.getTime() - this.config.processingWindowMs);
-    const videos = await this.findStale(
+    for await (const video of this.findStale(
       VideoProcessingStatus.PROCESSING,
       cutoff,
-    );
-
-    for (const video of videos) {
+    )) {
       const state = await this.processingQueue.getJobState(video.id);
 
       if (PENDING_JOB_STATES.has(state)) {
@@ -171,22 +167,64 @@ export class StuckVideosSweeper implements OnApplicationBootstrap {
     }
   }
 
-  private findStale(
+  /**
+   * Walks every candidate page by page, keyset on (`updated_at`, `id`). The
+   * cursor also moves past the rows the sweep skips (job still pending, abort
+   * failing), so they can never fill a page and starve the rest.
+   */
+  private async *findStale(
     status: VideoProcessingStatus,
     cutoff: Date,
-  ): Promise<Video[]> {
-    return this.videoRepository.find({
-      // The sweep only needs what it aborts, updates, deletes and
-      // re-publishes by
-      select: {
-        id: true,
-        public_id: true,
-        storage_key: true,
-        multipart_upload_id: true,
-      },
-      where: { processing_status: status, updated_at: LessThan(cutoff) },
-      order: { updated_at: 'ASC' },
-      take: SWEEP_BATCH_SIZE,
-    });
+  ): AsyncGenerator<StaleVideo> {
+    let cursor: { updatedAt: string; id: string } | null = null;
+
+    for (;;) {
+      const query = this.videoRepository
+        .createQueryBuilder('video')
+        // The sweep only needs what it aborts, updates, deletes and
+        // re-publishes by
+        .select('video.id', 'id')
+        .addSelect('video.public_id', 'public_id')
+        .addSelect('video.storage_key', 'storage_key')
+        .addSelect('video.multipart_upload_id', 'multipart_upload_id')
+        // As text the cursor keeps the microseconds a JS Date would drop
+        .addSelect('CAST(video.updated_at AS text)', 'cursor_updated_at')
+        .where('video.processing_status = :status', { status })
+        .andWhere('video.updated_at < :cutoff', { cutoff })
+        .orderBy('video.updated_at', 'ASC')
+        .addOrderBy('video.id', 'ASC')
+        .limit(SWEEP_BATCH_SIZE);
+      if (cursor) {
+        query.andWhere(
+          '(video.updated_at, video.id) > (CAST(:cursorUpdatedAt AS timestamptz), CAST(:cursorId AS uuid))',
+          { cursorUpdatedAt: cursor.updatedAt, cursorId: cursor.id },
+        );
+      }
+
+      const rows = await query.getRawMany<StaleVideoRow>();
+      for (const row of rows) {
+        yield {
+          id: row.id,
+          public_id: row.public_id,
+          storage_key: row.storage_key,
+          multipart_upload_id: row.multipart_upload_id,
+        };
+      }
+      if (rows.length < SWEEP_BATCH_SIZE) {
+        return;
+      }
+      const last = rows[rows.length - 1];
+      cursor = { updatedAt: last.cursor_updated_at, id: last.id };
+    }
   }
+}
+
+/** What the sweep reads of a stale video. */
+type StaleVideo = Pick<
+  Video,
+  'id' | 'public_id' | 'storage_key' | 'multipart_upload_id'
+>;
+
+interface StaleVideoRow extends StaleVideo {
+  cursor_updated_at: string;
 }
