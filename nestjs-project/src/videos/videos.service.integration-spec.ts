@@ -1,6 +1,8 @@
+import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import type { Queue } from 'bullmq';
 import { DataSource, Repository } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
@@ -10,6 +12,7 @@ import {
   cleanAllTables,
   createTestDataSource,
 } from '../test/create-test-data-source';
+import { putSignedUrl } from '../test/signed-put';
 import { User } from '../users/entities/user.entity';
 import type { CreateVideoDto } from './dto/create-video.dto';
 import {
@@ -17,8 +20,12 @@ import {
   VideoProcessingStatus,
   VideoPublicationStatus,
 } from './entities/video.entity';
+import { PROCESS_VIDEO_JOB, VIDEO_PROCESSING_QUEUE } from './videos.constants';
 import { VideosModule } from './videos.module';
-import { VideosService } from './videos.service';
+import { type ProcessVideoJobData, VideosService } from './videos.service';
+
+/** Own prefix so these jobs never reach a running video-worker. */
+const TEST_QUEUE_PREFIX = 'test-videos-integration';
 
 const ALL_ENTITIES = [User, Channel, RefreshToken, VerificationToken, Video];
 
@@ -28,13 +35,22 @@ describe('VideosService (integration)', () => {
   let videosService: VideosService;
   let storageService: StorageService;
   let videoRepository: Repository<Video>;
+  let processingQueue: Queue<ProcessVideoJobData>;
   const openUploads: { key: string; uploadId: string }[] = [];
+  const storedObjects: string[] = [];
 
   beforeAll(async () => {
     module = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({ isGlobal: true }),
         TypeOrmModule.forRoot(createTestDataSource(ALL_ENTITIES).options),
+        BullModule.forRoot({
+          connection: {
+            host: process.env.REDIS_HOST,
+            port: Number(process.env.REDIS_PORT),
+          },
+          prefix: TEST_QUEUE_PREFIX,
+        }),
         VideosModule,
       ],
     }).compile();
@@ -43,14 +59,17 @@ describe('VideosService (integration)', () => {
     videosService = module.get(VideosService);
     storageService = module.get(StorageService);
     videoRepository = dataSource.getRepository(Video);
+    processingQueue = module.get(getQueueToken(VIDEO_PROCESSING_QUEUE));
   }, 30000);
 
   afterAll(async () => {
+    await processingQueue.obliterate({ force: true });
     await module.close();
   });
 
   beforeEach(async () => {
     await cleanAllTables(dataSource);
+    await processingQueue.obliterate({ force: true });
   });
 
   afterEach(async () => {
@@ -58,6 +77,9 @@ describe('VideosService (integration)', () => {
     // Abort what the tests opened so MinIO does not keep orphaned uploads
     for (const { key, uploadId } of openUploads.splice(0)) {
       await storageService.abortMultipartUpload(key, uploadId);
+    }
+    for (const key of storedObjects.splice(0)) {
+      await storageService.deleteObject(key);
     }
   });
 
@@ -159,6 +181,76 @@ describe('VideosService (integration)', () => {
       );
 
       expect(await videoRepository.count()).toBe(0);
+    });
+  });
+
+  describe('completeUpload', () => {
+    const PART_BYTES = Buffer.alloc(1024, 7);
+    const smallDto: CreateVideoDto = {
+      filename: 'clip.mp4',
+      size_bytes: PART_BYTES.length,
+      mime_type: 'video/mp4',
+    };
+
+    it('closes the upload, flips the row to processing and queues the job', async () => {
+      const { user } = await createUserWithChannel();
+      const { id: publicId } = await videosService.initiateUpload(
+        user.id,
+        smallDto,
+      );
+      const {
+        parts: [{ url }],
+      } = await videosService.signUploadParts(user.id, publicId, [1]);
+      const put = await putSignedUrl(url, PART_BYTES);
+      expect(put.status).toBe(200);
+      const row = await videoRepository.findOneByOrFail({
+        public_id: publicId,
+      });
+      storedObjects.push(row.storage_key);
+
+      const result = await videosService.completeUpload(user.id, publicId, [
+        { partNumber: 1, etag: put.etag! },
+      ]);
+
+      expect(result).toEqual({
+        id: publicId,
+        processing_status: VideoProcessingStatus.PROCESSING,
+      });
+      const object = await storageService.headObject(row.storage_key);
+      expect(object?.contentLength).toBe(PART_BYTES.length);
+      const updated = await videoRepository.findOneByOrFail({ id: row.id });
+      expect(updated.processing_status).toBe(VideoProcessingStatus.PROCESSING);
+      expect(updated.multipart_upload_id).toBeNull();
+      const job = await processingQueue.getJob(row.id);
+      expect(job?.name).toBe(PROCESS_VIDEO_JOB);
+      expect(job?.data).toEqual({ videoId: row.id });
+      expect(job?.opts.attempts).toBeGreaterThan(1);
+      expect(job?.opts.backoff).toEqual(
+        expect.objectContaining({ type: 'exponential' }),
+      );
+    });
+
+    it('keeps a single job when the call is repeated while processing', async () => {
+      const { user } = await createUserWithChannel();
+      const { id: publicId } = await videosService.initiateUpload(
+        user.id,
+        smallDto,
+      );
+      const {
+        parts: [{ url }],
+      } = await videosService.signUploadParts(user.id, publicId, [1]);
+      const put = await putSignedUrl(url, PART_BYTES);
+      const row = await videoRepository.findOneByOrFail({
+        public_id: publicId,
+      });
+      storedObjects.push(row.storage_key);
+      const parts = [{ partNumber: 1, etag: put.etag! }];
+
+      await videosService.completeUpload(user.id, publicId, parts);
+      await videosService.completeUpload(user.id, publicId, parts);
+
+      const counts = await processingQueue.getJobCounts('wait');
+      expect(counts.wait).toBe(1);
     });
   });
 });

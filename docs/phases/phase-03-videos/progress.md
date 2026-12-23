@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 5/12 completed
+**SIs:** 6/12 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -68,9 +68,21 @@
   - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos.
 
 ### SI-03.6 — Endpoint POST /videos/:id/upload/complete (+ enfileirar processamento)
-- **Status:** pending
-- **Tests:** -
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 59 passing (44 unit `videos.service.spec` + `storage.errors.spec`, dos quais 15 novos de `completeUpload` e 3 de `isNoSuchUploadError`; 2 compilação `VideosModule`; 6 integração `videos.service`, dos quais 2 novos de `completeUpload`; 7 e2e `videos-upload-complete`)
+- **Observations:**
+  - Instalei `ioredis@^5.11.1`. No `bullmq` 6.x ele é peer opcional, e o SI-03.1 não o instalou. Sem ele, qualquer `registerQueue` quebra ao montar o módulo, com "BullMQ could not load the optional 'ioredis' package". Essa foi a única falha da primeira execução; depois da instalação, tudo passou. O `npm audit` voltou a apontar vulnerabilidades (não investigado, fora de escopo).
+  - Opções do job: `attempts: 3` e `backoff` exponencial começando em 1000 ms (`PROCESS_VIDEO_JOB_ATTEMPTS`, `PROCESS_VIDEO_JOB_BACKOFF_MS`). O plano não fixa esses números; usei os do exemplo do library-refs.
+  - `NoSuchUpload` é detectado pelo `error.name`, num helper novo em `src/storage/storage.errors.ts`. O motivo é que o SDK não mapeia esse código para a classe `NoSuchUpload` em todo comando. Assim o `VideosService` não depende de tipos do SDK.
+  - Qualquer outro erro do `completeMultipartUpload` (inclusive falha de rede) vira `INVALID_UPLOAD_PARTS` (400), como o plano define. O erro original só vai para o log (`warn`, com o `name` do erro).
+  - Se o `headObject` não achar o objeto depois de um complete bem-sucedido, lança `Error` genérico (500), tratado como invariante quebrada, como nos SIs anteriores.
+  - `failure_reason` ganhou o enum `VideoFailureReason`, só com `SIZE_MISMATCH` por enquanto. A coluna continua `varchar`, então não precisou de migration. Os outros valores entram nos SIs que os usam (03.8, 03.11).
+  - A ordem crescente de `parts` é validada no DTO, com um `ValidatorConstraint` próprio (estritamente crescente, sem repetição). O e2e ganhou um 7º teste (`parts-fora-de-ordem-retornam-400`) como teste de wiring do `ValidationPipe`, conforme o testing-guide. Ele não está no spec.
+  - Os testes usam prefixos de fila próprios: `test-videos-integration` na integração e `test-e2e` no e2e (via `process.env.QUEUE_PREFIX`, definido no topo do arquivo antes de o `AppModule` montar a config). Os dois fazem `obliterate` da fila antes de cada teste.
+  - Extraí o helper de PUT assinado para `src/test/signed-put.ts` (`putSignedUrl`), usado pela integração e pelo novo e2e. As cópias privadas em `storage.service.integration-spec.ts` e `videos-upload-part-urls.e2e-spec.ts` continuam lá; migrá-las para o helper fica como tarefa separada.
+  - Como o `VideosModule` agora registra a fila, qualquer teste que o monte precisa de `BullModule.forRoot` e do Redis no ar (`videos.module.spec`, a integração do `videos.service` e todos os e2e que sobem o `AppModule`).
+  - `openapi.json` regenerado: a rota tem 202/400/401/404/409 e `security: access-token`. O schema de `CompleteUploadDto` saiu vazio, pelo problema de export já registrado no SI-03.4 (o `CompleteUploadResponseDto`, com `@ApiProperty`, saiu completo).
+  - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.7 — Endpoint DELETE /videos/:id/upload (abortar upload)
 - **Status:** pending
