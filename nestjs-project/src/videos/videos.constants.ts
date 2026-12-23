@@ -12,3 +12,12 @@ export const VIDEO_TITLE_MAX_LENGTH = 100;
 export const VIDEO_STORAGE_KEY_PREFIX = 'videos/';
 
 export const PUBLIC_ID_MAX_ATTEMPTS = 5;
+
+/** Shape of a video public id; anything else is answered as not found. */
+export const PUBLIC_ID_PATTERN = /^[0-9A-Za-z]{11}$/;
+
+/** Most part URLs signed in one request. */
+export const MAX_PART_NUMBERS_PER_REQUEST = 100;
+
+/** Lifetime of a presigned UploadPart URL: one 16 MiB part per URL. */
+export const UPLOAD_PART_URL_EXPIRES_IN_SECONDS = 3600;

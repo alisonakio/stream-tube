@@ -1,8 +1,16 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
   ApiOperation,
+  ApiParam,
   ApiResponse,
   ApiTags,
   getSchemaPath,
@@ -12,6 +20,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import { CreateVideoDto } from './dto/create-video.dto';
 import { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
+import { PartUrlsDto, PartUrlsResponseDto } from './dto/part-urls.dto';
 import { VideosService } from './videos.service';
 
 @ApiTags('videos')
@@ -49,5 +58,53 @@ export class VideosController {
     @Body() dto: CreateVideoDto,
   ): Promise<InitiateUploadResponseDto> {
     return this.videosService.initiateUpload(user.sub, dto);
+  }
+
+  @Post(':id/upload/part-urls')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Sign upload part URLs',
+    description:
+      'Returns one presigned URL per requested part. The client PUTs each part straight to the storage and keeps the returned ETag for POST /videos/:id/upload/complete.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: "The video's public id",
+    example: 'aB3dE5gH7jK',
+  })
+  @ApiBody({ type: PartUrlsDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Presigned part URLs',
+    type: PartUrlsResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Validation failed: part_numbers missing, empty, above 100 entries, below 1 or above part_count',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'VIDEO_NOT_FOUND: unknown id or the caller is not the owner',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'INVALID_UPLOAD_STATE: the video is no longer uploading',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async signPartUrls(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Body() dto: PartUrlsDto,
+  ): Promise<PartUrlsResponseDto> {
+    return this.videosService.signUploadParts(user.sub, id, dto.part_numbers);
   }
 }
