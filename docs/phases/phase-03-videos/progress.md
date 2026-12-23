@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 11/12 completed
+**SIs:** 12/12 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -154,6 +154,13 @@
   - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos. A suíte completa não foi rodada (fica para a verificação final da fase).
 
 ### SI-03.12 — Prova ponta a ponta (e2e)
-- **Status:** pending
-- **Tests:** -
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 5 passing (`test/videos.e2e-spec.ts`, ~17 s)
+- **Observations:**
+  - O `AppModule` e o `WorkerModule` sobem como dois `TestingModule` separados no mesmo processo. Num único container de DI, o `ConfigModule.forRoot`, o `TypeOrmModule.forRootAsync` e o `BullModule.forRootAsync` estariam registrados duas vezes. O worker usa `init()` sem HTTP, como o `src/worker.ts`.
+  - O prefixo da fila é `test-e2e-flow`, não o `test-e2e` das outras suítes. Assim o worker do teste não consome jobs antigos que elas deixam no Redis sem consumidor. No `afterAll`, o worker fecha primeiro e depois a fila é limpa com `obliterate({ force: true })`. Isso remove também o job scheduler da varredura (SI-03.11).
+  - Fixture: ruído codificado sem perda (`-qp 0`), H.264/AAC, 480x270, 3 s, com cerca de 21,4 MB (2 partes de 16 MiB). Na primeira tentativa, com 640x360, o arquivo passou de 32 MiB e virou 3 partes. Foi gerado com ffmpeg num diretório temporário, dentro do próprio spec, sem alterar `src/test/video-fixtures.ts`.
+  - O plano diz `thumbnails/{videoId}.jpg`, mas o worker do SI-03.8 grava `thumbnails/{public_id}.jpg`. O teste segue o que foi implementado. Fica como ponto para alinhar no plano ou no código.
+  - Arquivo inválido: 4 KiB aleatórios declarados como `video/mp4`. Terminam em `failed` com `PROBE_FAILED` depois das 3 tentativas (~3,7 s).
+  - O helper de upload multipart (initiate → part-urls → PUT → complete) é a terceira cópia de lógica parecida entre os e2e. Extrair um helper compartilhado continua como tarefa separada, já registrada no SI-03.5.
+  - `tsc --noEmit` e o ESLint no arquivo novo passaram limpos.
