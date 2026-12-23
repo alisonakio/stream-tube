@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
@@ -26,6 +27,7 @@ import {
 import { CreateVideoDto } from './dto/create-video.dto';
 import { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
 import { PartUrlsDto, PartUrlsResponseDto } from './dto/part-urls.dto';
+import { VideoResponseDto } from './dto/video-response.dto';
 import { VideosService } from './videos.service';
 
 @ApiTags('videos')
@@ -63,6 +65,41 @@ export class VideosController {
     @Body() dto: CreateVideoDto,
   ): Promise<InitiateUploadResponseDto> {
     return this.videosService.initiateUpload(user.sub, dto);
+  }
+
+  @Get(':id')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Get a video',
+    description:
+      "Returns the video's lifecycle status (uploading, processing, ready or failed) and the metadata extracted by processing. Metadata fields are null until the video is ready.",
+  })
+  @ApiParam({
+    name: 'id',
+    description: "The video's public id",
+    example: 'aB3dE5gH7jK',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Video status and metadata',
+    type: VideoResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'VIDEO_NOT_FOUND: unknown id or the caller is not the owner',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async findOne(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+  ): Promise<VideoResponseDto> {
+    const video = await this.videosService.findOwnedOrFail(user.sub, id);
+    return VideoResponseDto.fromEntity(video);
   }
 
   @Post(':id/upload/part-urls')
