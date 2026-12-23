@@ -147,7 +147,7 @@ export class VideosService {
         );
       }
       // Without an upload id the draft can never receive bytes: drop it
-      await this.videoRepository.delete(video.id);
+      await this.deleteOrphanedDraft(video.id);
       throw err;
     }
 
@@ -175,6 +175,20 @@ export class VideosService {
     } catch (cleanupErr) {
       this.logger.error(
         `Failed to abort orphaned multipart upload for ${key}: ${cleanupErr instanceof Error ? cleanupErr.name : String(cleanupErr)}`,
+      );
+    }
+  }
+
+  /**
+   * Compensation for a failed initiateUpload: drops the draft row. Like the
+   * abort above, a failure is only logged so the original error survives.
+   */
+  private async deleteOrphanedDraft(videoId: string): Promise<void> {
+    try {
+      await this.videoRepository.delete(videoId);
+    } catch (cleanupErr) {
+      this.logger.error(
+        `Failed to delete orphaned draft video ${videoId}: ${cleanupErr instanceof Error ? cleanupErr.name : String(cleanupErr)}`,
       );
     }
   }
