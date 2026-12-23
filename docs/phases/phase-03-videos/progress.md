@@ -237,9 +237,14 @@
   - `test/videos-upload-complete.e2e-spec.ts` foi ajustado fora da lista do plano: `tamanho-divergente-falha-o-video` enviava uma parte menor que o declarado, o que o storage agora recusa com `403`. O teste passou a declarar duas partes e concluir só com a primeira, com as mesmas asserções.
 
 ### SI-03.19 (amendment of SI-03.4) — filename rejeita caracteres de controle e conta code points
-- **Status:** pending
-- **Tests:** —
-- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-02 Revision 2026-12-23 (validação de filename).
+- **Status:** completed
+- **Tests:** unit `create-video.dto.spec` 15 passing; e2e `videos-create-filename` 4 passing
+- **Observations:**
+  - Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-02 Revision 2026-12-23 (validação de filename).
+  - O validador próprio ficou em `src/videos/validators/is-video-filename.validator.ts`.
+  - `openapi.json` foi regenerado sem diff: `openapi:export` roda via `ts-node`, sem o plugin do Swagger, e os DTOs de request saem com `properties: {}`. A descrição nova de `filename` (JSDoc) só aparece na app compilada pelo Nest CLI. Fora do escopo: fazer o export aplicar o plugin.
+  - Com o `@Length` removido, o plugin deixa de inferir `minLength`/`maxLength` de `filename`; o limite está na descrição do campo.
+  - `tsc --noEmit` e ESLint (arquivos do SI) passaram. A suíte completa não foi rodada; fica para a verificação final.
 
 ### SI-03.20 (amendment of SI-03.7) — abortUpload apaga o objeto completo quando o storage responde NoSuchUpload
 - **Status:** pending
