@@ -2,7 +2,7 @@
 
 - **Revisão:** 1 (`/code-review high main...dev`, 2026-12-23, `dev` em `81ee78e`)
 - **Severidade:** important
-- **Status:** aberto
+- **Status:** resolvido
 - **Local:** `nestjs-project/src/videos/videos.service.ts:142`
 
 ## Problema
@@ -18,3 +18,7 @@ A conexão com o banco cai logo depois que o `CreateMultipartUpload` funciona. O
 
 - No catch, chamar `abortMultipartUpload` quando `multipart_upload_id` já tiver sido definido.
 - Envolver a limpeza em try/catch próprio, para que o `err` original seja sempre relançado.
+
+## Resolução
+
+SI-03.16, PR #27. O multipart upload é abortado quando o `initiateUpload` falha. No PR #29, uma falha no `delete` do rascunho passou a ser só registrada em log, e o erro original é sempre relançado.
