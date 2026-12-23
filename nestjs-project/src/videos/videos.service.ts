@@ -6,11 +6,19 @@ import { isPgUniqueViolationOnColumn } from '../common/database/pg-errors';
 import { StorageService } from '../storage/storage.service';
 import type { CreateVideoDto } from './dto/create-video.dto';
 import type { InitiateUploadResponseDto } from './dto/initiate-upload-response.dto';
-import { Video } from './entities/video.entity';
+import type { PartUrlsResponseDto } from './dto/part-urls.dto';
+import { Video, VideoProcessingStatus } from './entities/video.entity';
+import {
+  InvalidUploadStateException,
+  PartNumberOutOfRangeException,
+  VideoNotFoundException,
+} from './exceptions/video.exceptions';
 import { generatePublicId } from './public-id.util';
 import {
   PUBLIC_ID_MAX_ATTEMPTS,
+  PUBLIC_ID_PATTERN,
   UPLOAD_PART_SIZE_BYTES,
+  UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
   VIDEO_STORAGE_KEY_PREFIX,
   VIDEO_TITLE_MAX_LENGTH,
 } from './videos.constants';
@@ -78,6 +86,58 @@ export class VideosService {
       part_size_bytes: UPLOAD_PART_SIZE_BYTES,
       part_count: computePartCount(dto.size_bytes),
     };
+  }
+
+  /**
+   * Loads a video the caller owns. Malformed, unknown and foreign ids all
+   * answer the same way, so a non-owner cannot tell whether the id exists.
+   */
+  async findOwnedOrFail(userId: string, publicId: string): Promise<Video> {
+    if (!PUBLIC_ID_PATTERN.test(publicId)) throw new VideoNotFoundException();
+
+    const video = await this.videoRepository.findOne({
+      where: { public_id: publicId, channel: { user_id: userId } },
+    });
+    if (!video) throw new VideoNotFoundException();
+
+    return video;
+  }
+
+  /** Presigns one UploadPart URL per requested part, on the public endpoint. */
+  async signUploadParts(
+    userId: string,
+    publicId: string,
+    partNumbers: number[],
+  ): Promise<PartUrlsResponseDto> {
+    const video = await this.findOwnedOrFail(userId, publicId);
+    if (video.processing_status !== VideoProcessingStatus.UPLOADING) {
+      throw new InvalidUploadStateException();
+    }
+
+    const uploadId = video.multipart_upload_id;
+    if (!uploadId) {
+      // initiateUpload never leaves an uploading video without an upload id
+      throw new Error(`Video ${video.id} is uploading without an upload id`);
+    }
+
+    const partCount = computePartCount(Number(video.declared_size_bytes));
+    if (partNumbers.some((n) => n > partCount)) {
+      throw new PartNumberOutOfRangeException(partCount);
+    }
+
+    const parts = await Promise.all(
+      partNumbers.map(async (partNumber) => ({
+        part_number: partNumber,
+        url: await this.storageService.presignUploadPart(
+          video.storage_key,
+          uploadId,
+          partNumber,
+          UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
+        ),
+      })),
+    );
+
+    return { parts, expires_in: UPLOAD_PART_URL_EXPIRES_IN_SECONDS };
   }
 
   private async insertDraft(

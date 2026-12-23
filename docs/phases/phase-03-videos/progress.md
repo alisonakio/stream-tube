@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 4/12 completed
+**SIs:** 5/12 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -55,9 +55,17 @@
   - `test/jest-e2e.json` ganhou `maxWorkers: 1`.
 
 ### SI-03.5 — Endpoint POST /videos/:id/upload/part-urls
-- **Status:** pending
-- **Tests:** -
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 33 passing (29 unit `videos.service.spec`, dos quais 14 novos de `findOwnedOrFail`/`signUploadParts`; 4 e2e `videos-upload-part-urls`)
+- **Observations:**
+  - `part_number` acima de `part_count` lança `PartNumberOutOfRangeException` (400). O Error Catalog não tem código próprio para isso, então ela usa `error: "VALIDATION_ERROR"`, o mesmo do `ValidationPipe`. A diferença é que `message` sai como string (vindo do `DomainExceptionFilter`), e não como array.
+  - `expires_in` das URLs de parte é 3600 s (`UPLOAD_PART_URL_EXPIRES_IN_SECONDS`). O plano não fixa esse valor; 3600 é o do exemplo do library-refs.
+  - `findOwnedOrFail` valida o formato do `:id` (`PUBLIC_ID_PATTERN`) antes de consultar e busca por `public_id` + `channel.user_id` numa única query. Malformado, inexistente e de outro dono caem no mesmo `VideoNotFoundException`.
+  - Vídeo em `uploading` sem `multipart_upload_id` lança `Error` genérico (500), tratado como invariante quebrada, como no SI-03.4.
+  - Todos os `part_numbers` são validados contra `part_count` antes de assinar qualquer URL. As URLs são assinadas em paralelo (`Promise.all`), porque o presign é local e não faz I/O de rede.
+  - O e2e tem a própria cópia do helper que faz PUT na URL pública via `S3_ENDPOINT` com header `Host`. É o mesmo do `storage.service.integration-spec.ts`, que fica privado nesse arquivo. Extrair um helper de teste compartilhado fica como tarefa separada (o SI-03.12 também vai precisar dele).
+  - `openapi.json` regenerado: a rota tem 200/400/401/404/409, `security: access-token` e o parâmetro `id`. O schema `PartUrlsDto` saiu vazio, pelo mesmo problema do export já registrado no SI-03.4 (os DTOs de resposta com `@ApiProperty` saem completos).
+  - `tsc --noEmit` e o ESLint nos arquivos alterados passaram limpos.
 
 ### SI-03.6 — Endpoint POST /videos/:id/upload/complete (+ enfileirar processamento)
 - **Status:** pending

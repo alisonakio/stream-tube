@@ -41,3 +41,14 @@ export class UploadSizeMismatchException extends DomainException {
     );
   }
 }
+
+/** A requested part number is above the video's part count. */
+export class PartNumberOutOfRangeException extends DomainException {
+  constructor(partCount: number) {
+    super(
+      'VALIDATION_ERROR',
+      400,
+      `part_numbers must be between 1 and ${partCount}`,
+    );
+  }
+}

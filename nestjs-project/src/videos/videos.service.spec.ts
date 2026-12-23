@@ -10,8 +10,14 @@ import {
   VideoPublicationStatus,
 } from './entities/video.entity';
 import {
+  InvalidUploadStateException,
+  PartNumberOutOfRangeException,
+  VideoNotFoundException,
+} from './exceptions/video.exceptions';
+import {
   PUBLIC_ID_MAX_ATTEMPTS,
   UPLOAD_PART_SIZE_BYTES,
+  UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
 } from './videos.constants';
 import { computePartCount, deriveTitle, VideosService } from './videos.service';
 
@@ -26,6 +32,24 @@ function uniqueViolation(column: string): QueryFailedError {
     detail: `Key (${column})=(abc) already exists.`,
   });
   return err;
+}
+
+const PUBLIC_ID = 'aB3dE5gH7jK';
+const STORAGE_KEY = `videos/${PUBLIC_ID}`;
+
+function buildVideo(overrides: Partial<Video> = {}): Video {
+  return {
+    id: 'video-uuid',
+    public_id: PUBLIC_ID,
+    channel_id: CHANNEL_ID,
+    storage_key: STORAGE_KEY,
+    multipart_upload_id: UPLOAD_ID,
+    // 50 MiB → 4 parts of 16 MiB
+    declared_size_bytes: '52428800',
+    processing_status: VideoProcessingStatus.UPLOADING,
+    publication_status: VideoPublicationStatus.DRAFT,
+    ...overrides,
+  } as Video;
 }
 
 function buildDto(overrides: Partial<CreateVideoDto> = {}): CreateVideoDto {
@@ -91,9 +115,16 @@ describe('VideosService', () => {
     save: jest.fn<Promise<Video>, [Partial<Video>]>(),
     update: jest.fn(),
     delete: jest.fn(),
+    findOne: jest.fn<Promise<Video | null>, [unknown]>(),
   };
   const channelsService = { findByUserId: jest.fn() };
-  const storageService = { createMultipartUpload: jest.fn() };
+  const storageService = {
+    createMultipartUpload: jest.fn(),
+    presignUploadPart: jest.fn<
+      Promise<string>,
+      [string, string, number, number]
+    >(),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -184,6 +215,134 @@ describe('VideosService', () => {
         /No channel/,
       );
       expect(videoRepository.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findOwnedOrFail', () => {
+    it('should look the video up by public id scoped to the caller', async () => {
+      const video = buildVideo();
+      videoRepository.findOne.mockResolvedValue(video);
+
+      const result = await service.findOwnedOrFail(USER_ID, PUBLIC_ID);
+
+      expect(result).toBe(video);
+      expect(videoRepository.findOne).toHaveBeenCalledWith({
+        where: { public_id: PUBLIC_ID, channel: { user_id: USER_ID } },
+      });
+    });
+
+    it('should throw VideoNotFoundException when the caller does not own the video', async () => {
+      videoRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.findOwnedOrFail('other-user', PUBLIC_ID),
+      ).rejects.toThrow(VideoNotFoundException);
+    });
+
+    it.each(['short', 'aB3dE5gH7jK1', 'aB3dE5gH7j-', "aB3dE5'H7jK"])(
+      'should throw VideoNotFoundException for the malformed id %p without querying',
+      async (publicId) => {
+        await expect(
+          service.findOwnedOrFail(USER_ID, publicId),
+        ).rejects.toThrow(VideoNotFoundException);
+        expect(videoRepository.findOne).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe('signUploadParts', () => {
+    beforeEach(() => {
+      storageService.presignUploadPart.mockImplementation(
+        (_key, _uploadId, partNumber) =>
+          Promise.resolve(`https://storage.test/part-${partNumber}`),
+      );
+    });
+
+    it('should presign one URL per requested part on the video upload', async () => {
+      videoRepository.findOne.mockResolvedValue(buildVideo());
+
+      const result = await service.signUploadParts(USER_ID, PUBLIC_ID, [1, 2]);
+
+      expect(result).toEqual({
+        parts: [
+          { part_number: 1, url: 'https://storage.test/part-1' },
+          { part_number: 2, url: 'https://storage.test/part-2' },
+        ],
+        expires_in: UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
+      });
+      expect(storageService.presignUploadPart).toHaveBeenCalledWith(
+        STORAGE_KEY,
+        UPLOAD_ID,
+        1,
+        UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
+      );
+      expect(storageService.presignUploadPart).toHaveBeenCalledWith(
+        STORAGE_KEY,
+        UPLOAD_ID,
+        2,
+        UPLOAD_PART_URL_EXPIRES_IN_SECONDS,
+      );
+    });
+
+    it('should accept the last part number', async () => {
+      videoRepository.findOne.mockResolvedValue(buildVideo());
+
+      const result = await service.signUploadParts(USER_ID, PUBLIC_ID, [4]);
+
+      expect(result.parts).toEqual([
+        { part_number: 4, url: 'https://storage.test/part-4' },
+      ]);
+    });
+
+    it('should throw VideoNotFoundException for a non-owner without signing', async () => {
+      videoRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.signUploadParts('other-user', PUBLIC_ID, [1]),
+      ).rejects.toThrow(VideoNotFoundException);
+      expect(storageService.presignUploadPart).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      VideoProcessingStatus.PROCESSING,
+      VideoProcessingStatus.READY,
+      VideoProcessingStatus.FAILED,
+    ])(
+      'should throw InvalidUploadStateException when the video is %s',
+      async (status) => {
+        videoRepository.findOne.mockResolvedValue(
+          buildVideo({ processing_status: status }),
+        );
+
+        await expect(
+          service.signUploadParts(USER_ID, PUBLIC_ID, [1]),
+        ).rejects.toThrow(InvalidUploadStateException);
+        expect(storageService.presignUploadPart).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should throw PartNumberOutOfRangeException (400) above part_count without signing any part', async () => {
+      videoRepository.findOne.mockResolvedValue(buildVideo());
+
+      const call = service.signUploadParts(USER_ID, PUBLIC_ID, [1, 5]);
+
+      await expect(call).rejects.toThrow(PartNumberOutOfRangeException);
+      await expect(call).rejects.toMatchObject({
+        httpStatus: 400,
+        errorCode: 'VALIDATION_ERROR',
+      });
+      expect(storageService.presignUploadPart).not.toHaveBeenCalled();
+    });
+
+    it('should fail loudly when an uploading video has no upload id', async () => {
+      videoRepository.findOne.mockResolvedValue(
+        buildVideo({ multipart_upload_id: null }),
+      );
+
+      await expect(
+        service.signUploadParts(USER_ID, PUBLIC_ID, [1]),
+      ).rejects.toThrow('without an upload id');
+      expect(storageService.presignUploadPart).not.toHaveBeenCalled();
     });
   });
 });
