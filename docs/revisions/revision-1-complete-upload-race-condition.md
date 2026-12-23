@@ -2,7 +2,7 @@
 
 - **Revisão:** 1 (`/code-review high main...dev`, 2026-12-23, `dev` em `81ee78e`)
 - **Severidade:** important
-- **Status:** aberto
+- **Status:** resolvido
 - **Local:** `nestjs-project/src/videos/videos.service.ts:242` (e `:234`)
 
 ## Problema
@@ -19,3 +19,7 @@ Os updates para `processing` (linha 242) e `SIZE_MISMATCH` (linha 234) filtram s
 - Filtrar o update por `{ id, processing_status: UPLOADING }`.
 - Quando `affected === 0`, lançar `InvalidUploadStateException` e apagar o objeto já completado.
 - Limpar `failure_reason` no caminho de sucesso.
+
+## Resolução
+
+SI-03.14, PR #25. Os updates são condicionais a `uploading` e o caminho de sucesso limpa `failure_reason`. No caminho `SIZE_MISMATCH`, um update que não atinge linhas continua respondendo 400 (o objeto já foi apagado).

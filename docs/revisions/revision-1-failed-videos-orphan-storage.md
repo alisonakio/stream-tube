@@ -2,7 +2,7 @@
 
 - **Revisão:** 1 (`/code-review high main...dev`, 2026-12-23, `dev` em `81ee78e`)
 - **Severidade:** important
-- **Status:** aberto
+- **Status:** resolvido
 - **Local:** `nestjs-project/src/worker/video.processor.ts:118`
 
 ## Problema
@@ -20,3 +20,7 @@ Um usuário envia um MKV HEVC de 10 GiB. O worker marca `UNSUPPORTED_FORMAT` e l
 ## Correção sugerida
 
 Chamar `deleteObject` (e apagar a thumbnail, se existir) ao mover o vídeo para qualquer estado terminal de falha, ou fazer essa limpeza no sweep.
+
+## Resolução
+
+SI-03.15, PR #26. Ao mover o vídeo para `failed`, o worker e o sweeper apagam o objeto e a thumbnail.

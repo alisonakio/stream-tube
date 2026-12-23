@@ -2,7 +2,7 @@
 
 - **Revisão:** 1 (`/code-review high main...dev`, 2026-12-23, `dev` em `81ee78e`)
 - **Severidade:** important
-- **Status:** aberto
+- **Status:** resolvido
 - **Local:** `nestjs-project/src/worker/stuck-videos.sweeper.ts:130`
 
 ## Problema
@@ -20,3 +20,7 @@
 ## Correção sugerida
 
 Deixar de fora do lote os registros que serão pulados. Opções: paginar por keyset sobre `(updated_at, id)` até esgotar os registros, ou excluir da consulta os vídeos cujo job ainda está pendente.
+
+## Resolução
+
+SI-03.17, PR #28. O sweeper pagina por keyset em `(updated_at, id)` até esgotar os candidatos.
