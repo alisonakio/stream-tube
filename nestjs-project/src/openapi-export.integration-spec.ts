@@ -128,4 +128,26 @@ describe('exportSpec (integration)', () => {
       }
     }
   });
+
+  it('declares properties on the request DTOs of the committed openapi.json', () => {
+    // `exportSpec` runs without the Swagger plugin here, so the committed
+    // file (written by `npm run openapi:export`) is what carries the DTOs
+    const committed = JSON.parse(
+      readFileSync(join(__dirname, '..', 'openapi.json'), 'utf-8'),
+    ) as {
+      components: { schemas: Record<string, { properties?: object }> };
+    };
+    const requestDtos = [
+      'RegisterDto',
+      'LoginDto',
+      'CreateVideoDto',
+      'PartUrlsDto',
+      'CompleteUploadDto',
+    ];
+
+    for (const name of requestDtos) {
+      const properties = committed.components.schemas[name]?.properties;
+      expect(Object.keys(properties ?? {})).not.toHaveLength(0);
+    }
+  });
 });

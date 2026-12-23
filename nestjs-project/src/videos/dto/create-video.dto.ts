@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsInt, IsString, Max, Min } from 'class-validator';
 import { IsVideoFilename } from '../validators/is-video-filename.validator';
 import {
@@ -8,6 +9,8 @@ import {
 
 export class CreateVideoDto {
   /** Original file name, e.g. `Minhas férias.mp4`. Becomes the draft title. 1 to 255 Unicode code points, without control characters. */
+  // The custom validator hides the length from the plugin, so it is explicit
+  @ApiProperty({ minLength: 1, maxLength: VIDEO_FILENAME_MAX_LENGTH })
   @IsString()
   @IsVideoFilename(VIDEO_FILENAME_MAX_LENGTH)
   filename: string;
