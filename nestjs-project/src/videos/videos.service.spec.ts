@@ -657,19 +657,41 @@ describe('VideosService', () => {
       expect(videoRepository.update).not.toHaveBeenCalled();
     });
 
-    it('should map any other storage error to InvalidUploadPartsException and keep the video uploading', async () => {
-      videoRepository.findOne.mockResolvedValue(buildVideo());
-      storageService.completeMultipartUpload.mockRejectedValue(
-        Object.assign(new Error('bad etag'), { name: 'InvalidPart' }),
-      );
+    it.each(['InvalidPart', 'InvalidPartOrder', 'EntityTooSmall'])(
+      'should map %s to InvalidUploadPartsException and keep the video uploading',
+      async (name) => {
+        videoRepository.findOne.mockResolvedValue(buildVideo());
+        storageService.completeMultipartUpload.mockRejectedValue(
+          Object.assign(new Error('bad part'), { name }),
+        );
 
-      await expect(
-        service.completeUpload(USER_ID, PUBLIC_ID, PARTS),
-      ).rejects.toBeInstanceOf(InvalidUploadPartsException);
-      expect(storageService.headObject).not.toHaveBeenCalled();
-      expect(videoRepository.update).not.toHaveBeenCalled();
-      expect(processingQueue.add).not.toHaveBeenCalled();
-    });
+        await expect(
+          service.completeUpload(USER_ID, PUBLIC_ID, PARTS),
+        ).rejects.toBeInstanceOf(InvalidUploadPartsException);
+        expect(storageService.headObject).not.toHaveBeenCalled();
+        expect(videoRepository.update).not.toHaveBeenCalled();
+        expect(processingQueue.add).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['InternalError', 'SlowDown', 'TimeoutError', 'AccessDenied'])(
+      'should rethrow %s so the client can retry, keeping the video uploading',
+      async (name) => {
+        const failure = Object.assign(new Error('storage down'), {
+          name,
+          $metadata: { httpStatusCode: 503 },
+        });
+        videoRepository.findOne.mockResolvedValue(buildVideo());
+        storageService.completeMultipartUpload.mockRejectedValue(failure);
+
+        await expect(
+          service.completeUpload(USER_ID, PUBLIC_ID, PARTS),
+        ).rejects.toBe(failure);
+        expect(storageService.headObject).not.toHaveBeenCalled();
+        expect(videoRepository.update).not.toHaveBeenCalled();
+        expect(processingQueue.add).not.toHaveBeenCalled();
+      },
+    );
 
     it('should delete the object and fail the video when the size differs', async () => {
       videoRepository.findOne.mockResolvedValue(buildVideo());

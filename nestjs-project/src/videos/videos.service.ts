@@ -7,7 +7,11 @@ import { Repository } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
 import { isPgUniqueViolationOnColumn } from '../common/database/pg-errors';
 import storageConfig from '../config/storage.config';
-import { isNoSuchUploadError } from '../storage/storage.errors';
+import {
+  describeStorageError,
+  isNoSuchUploadError,
+  isRejectedPartsError,
+} from '../storage/storage.errors';
 import {
   type CompletedPart,
   type ObjectMetadata,
@@ -430,7 +434,9 @@ export class VideosService {
    * Completes the upload in the storage. `NoSuchUpload` with the object in
    * place means an earlier call completed it without reaching the database;
    * the object metadata read to tell so is returned (otherwise `null`), so
-   * the caller does not read it again.
+   * the caller does not read it again. Only the codes that say the parts are
+   * wrong become `INVALID_UPLOAD_PARTS`; any other failure (network, timeout,
+   * 5xx, credentials) propagates, so the client can retry the same call.
    */
   private async closeMultipartUpload(
     key: string,
@@ -445,8 +451,14 @@ export class VideosService {
         const existing = await this.storageService.headObject(key);
         if (existing) return existing;
       }
+      if (!isRejectedPartsError(err)) {
+        this.logger.error(
+          `Storage failed to complete ${key}: ${describeStorageError(err)}`,
+        );
+        throw err;
+      }
       this.logger.warn(
-        `Storage rejected completing ${key}: ${err instanceof Error ? err.name : String(err)}`,
+        `Storage rejected completing ${key}: ${describeStorageError(err)}`,
       );
       throw new InvalidUploadPartsException();
     }

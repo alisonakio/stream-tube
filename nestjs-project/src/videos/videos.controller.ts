@@ -251,7 +251,7 @@ export class VideosController {
   @ApiResponse({
     status: 400,
     description:
-      'Validation failed (parts missing, empty, above 10000 entries or out of order), INVALID_UPLOAD_PARTS (the storage rejected a part or ETag) or UPLOAD_SIZE_MISMATCH (the final object size differs from the declared one)',
+      'Validation failed (parts missing, empty, above 10000 entries or out of order), INVALID_UPLOAD_PARTS (the storage rejected a part, an ETag or the part order) or UPLOAD_SIZE_MISMATCH (the final object size differs from the declared one)',
     schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
   })
   @ApiResponse({
