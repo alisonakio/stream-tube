@@ -3,8 +3,8 @@ kind: phase
 name: phase-03-videos
 test_specs_aware: true
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-23T12:43:55Z"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T12:43:04Z"
+  docs/phases/phase-03-videos/context.md: "2026-12-23T14:33:01Z"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T14:29:28Z"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-21T20:39:27Z"
 ---
 
@@ -536,6 +536,99 @@ Deliver upload e processamento de vídeos: serviço de armazenamento de arquivos
 
 ---
 
+### SI-03.18 (amendment of SI-03.2 + SI-03.5) — URLs de parte assinam o tamanho exato de cada parte
+
+**Route:** POST /videos/:id/upload/part-urls
+**Test Specs:** see `nestjs-project/specs/videos-upload-part-size.plan.md`
+**Authorization:** Owner (per `### Authorization Matrix`)
+
+**Description:** Faz o storage recusar uma parte com tamanho diferente do esperado, para que o limite de 10 GiB valha já no envio das partes, e não só no `/upload/complete`.
+
+**Technical actions:**
+
+1. Em `StorageService.presignUploadPart`, receber o tamanho da parte e assinar `ContentLength` no `UploadPartCommand`, com `content-length` entre os headers assinados (`X-Amz-SignedHeaders`) (per `phase-03-videos/TD-02` revision 2026-12-23, `phase-03-videos/TD-03`)
+2. Em `VideosService.signUploadParts`, calcular o tamanho de cada parte: `UPLOAD_PART_SIZE_BYTES` nas partes cheias e `declared_size_bytes - (part_count - 1) * UPLOAD_PART_SIZE_BYTES` na última (per `phase-03-videos/TD-02` revision 2026-12-23)
+3. Na descrição OpenAPI da rota, avisar que cada parte precisa ser enviada com o tamanho exato e regenerar `openapi.json` (per `openapi-docs-nestjs/TD-01` revision 2026-05-12)
+
+**Tests:**
+
+| Artifact | Layer | Test file |
+|----------|-------|-----------|
+| `VideosService.signUploadParts` | Unit: parte cheia recebe `UPLOAD_PART_SIZE_BYTES`; a última recebe o resto; arquivo com uma parte só recebe `declared_size_bytes`; tamanho múltiplo exato de 16 MiB dá última parte cheia | `src/videos/videos.service.spec.ts` |
+| `StorageService.presignUploadPart` | Integration: MinIO real — `PUT` com o tamanho assinado devolve `ETag`; `PUT` com tamanho maior ou menor recebe `403` | `src/storage/storage.service.integration-spec.ts` |
+
+**Dependencies:** SI-03.2 — `presignUploadPart`; SI-03.5 — `signUploadParts`
+
+**Acceptance criteria:**
+
+- A URL de cada parte contém `content-length` em `X-Amz-SignedHeaders`
+- Um `PUT` de 16 MiB numa URL de parte cheia é aceito e devolve um `ETag`
+- Um `PUT` de 16 MiB + 1 byte na mesma URL recebe `403` do storage
+- Para `size_bytes: 52428800` (4 partes), a URL da parte 4 aceita exatamente 2 MiB (2097152 bytes) e recusa 16 MiB
+
+---
+
+### SI-03.19 (amendment of SI-03.4) — filename rejeita caracteres de controle e conta code points
+
+**Route:** POST /videos
+**Test Specs:** see `nestjs-project/specs/videos-create-filename.plan.md`
+**Authorization:** Authenticated (per `### Authorization Matrix`)
+
+**Description:** Troca o 500 do insert por um 400 de validação para nomes de arquivo que o Postgres recusa.
+
+**Technical actions:**
+
+1. Em `CreateVideoDto.filename`, rejeitar caracteres de controle (`\p{Cc}`, inclusive `\u0000`) e medir o tamanho em code points (`Array.from(filename).length`, 1..255) com um validador próprio no lugar do `@Length`. A resposta é o `400` de validação (per `phase-03-videos/TD-02` revision 2026-12-23, `phase-02-auth/TD-06`, `phase-02-auth/TD-07`)
+2. Atualizar a descrição OpenAPI do campo `filename` e regenerar `openapi.json` (per `openapi-docs-nestjs/TD-01` revision 2026-05-12)
+
+**Tests:**
+
+| Artifact | Layer | Test file |
+|----------|-------|-----------|
+| Validador de `filename` | Unit: aceita nome com acentos e emoji; recusa `\u0000` e outros `\p{Cc}`; 255 code points passa e 256 falha, inclusive com U+FE0F | `src/videos/dto/create-video.dto.spec.ts` |
+| `POST /videos` (DTO) | E2E: um caso de validação ligado ao endpoint (`filename` com `\u0000` → `400`) | `test/videos-create-filename.e2e-spec.ts` |
+
+**Dependencies:** SI-03.4 — `CreateVideoDto` e `POST /videos`
+
+**Acceptance criteria:**
+
+- `POST /videos` com `filename: "a\u0000.mp4"` retorna `400` e nenhum vídeo é gravado
+- `POST /videos` com um nome de 200 letras + 200 caracteres U+FE0F retorna `400` e nenhum vídeo é gravado
+- `POST /videos` com um nome de exatamente 255 code points retorna `201`
+- `POST /videos` com `{ filename: "Minhas férias.mp4", ... }` continua retornando `201` com `title: "Minhas férias"`
+
+---
+
+### SI-03.20 (amendment of SI-03.7) — abortUpload apaga o objeto completo quando o storage responde NoSuchUpload
+
+**Route:** DELETE /videos/:id/upload
+**Test Specs:** see `nestjs-project/specs/videos-upload-abort-orphan-object.plan.md`
+**Authorization:** Owner (per `### Authorization Matrix`)
+
+**Description:** Impede que um `complete` que falhou antes do update no banco deixe um objeto de até 10 GiB no bucket sem nenhuma linha apontando para ele.
+
+**Technical actions:**
+
+1. Em `VideosService.abortUpload`, quando `abortMultipartUpload` responder `NoSuchUpload`, rodar numa mesma transação, nesta ordem: o delete condicional da linha (`processing_status = uploading`) e `StorageService.deleteObject` na `storage_key`. Se `affected === 0`, lançar `InvalidUploadStateException` (409) sem chamar o storage; se `deleteObject` falhar, a transação é desfeita e o erro sobe, deixando a linha para nova tentativa. Não usar `headObject`: o `DeleteObject` é idempotente (per `phase-03-videos/TD-11` revision 2026-12-23, `phase-03-videos/TD-10` revisions 2026-12-23)
+2. O caminho em que o abort no storage dá certo continua igual: abort e depois o delete condicional da linha
+
+**Tests:**
+
+| Artifact | Layer | Test file |
+|----------|-------|-----------|
+| `VideosService.abortUpload` | Unit: `NoSuchUpload` + `affected === 1` → `deleteObject` chamado; `NoSuchUpload` + `affected === 0` → 409 sem `deleteObject`; `deleteObject` falhando → erro sobe e a linha não é apagada; abort com sucesso não chama `deleteObject` | `src/videos/videos.service.spec.ts` |
+| `VideosService.abortUpload` | Integration: DB + MinIO reais — multipart já concluído no storage com a linha ainda `uploading` → depois do abort, nem a linha nem `videos/{public_id}` existem | `src/videos/videos.service.integration-spec.ts` |
+
+**Dependencies:** SI-03.7 — `abortUpload`; SI-03.14 — `completeUpload` condicional (a corrida com o abort depende dele); SI-03.2 — `deleteObject`
+
+**Acceptance criteria:**
+
+- Com o multipart concluído no storage e a linha em `uploading`, `DELETE /videos/:id/upload` retorna `204`, a linha deixa de existir e `videos/{public_id}` não está mais no bucket
+- Se `deleteObject` falhar nesse caminho, a chamada retorna erro e a linha continua em `uploading`
+- Se outra chamada passou o vídeo para `processing` antes do delete, o abort retorna `409` com `error: "INVALID_UPLOAD_STATE"` e o objeto continua no bucket
+
+---
+
 ## Technical Specifications
 
 ### Data Model
@@ -787,6 +880,11 @@ SI-03.14 — depends on SI-03.6 + SI-03.7 + SI-03.11
 SI-03.15 — depends on SI-03.8 + SI-03.11 + SI-03.2
 SI-03.16 — depends on SI-03.4 + SI-03.2
 SI-03.17 — depends on SI-03.11
+
+Emendas da review 2 (todas sobre SIs concluídos; executar em ordem, pois compartilham arquivos):
+SI-03.18 — depends on SI-03.2 + SI-03.5
+SI-03.19 — depends on SI-03.4
+SI-03.20 — depends on SI-03.7 + SI-03.14 + SI-03.2
 ```
 
 ---
@@ -810,6 +908,9 @@ SI-03.17 — depends on SI-03.11
 - [ ] SI-03.15 — Falha terminal apaga objeto e thumbnail
 - [ ] SI-03.16 — initiateUpload aborta o multipart quando falha
 - [ ] SI-03.17 — Sweeper pagina por keyset até esgotar
+- [ ] SI-03.18 — URLs de parte assinam o tamanho exato de cada parte
+- [ ] SI-03.19 — filename rejeita caracteres de controle e conta code points
+- [ ] SI-03.20 — abortUpload apaga o objeto completo quando o storage responde NoSuchUpload
 
 **Full test suites:**
 

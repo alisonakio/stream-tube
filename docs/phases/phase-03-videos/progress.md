@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 17/17 completed
+**SIs:** 17/20 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -227,3 +227,18 @@
   - Os testes criam uma página inteira (`SWEEP_BATCH_SIZE` = 100) de registros pulados, todos com o mesmo `updated_at`, para exercitar o desempate por `id`. Os cenários são: jobs pendentes em `processing` (o AC do plano), aborts falhando em `uploading` e duas execuções seguidas. No cenário de abort, o vídeo candidato não tem multipart, para que o spy só precise rejeitar (sem `.bind`, como nos SIs 03.14 e 03.15).
   - Consultei o context7 (TypeORM 0.3.28, `orderBy`/`addOrderBy`/`getRawMany`).
   - `tsc --noEmit` passou. O ESLint ficou limpo nos 3 arquivos alterados depois de corrigir uma variável de desestruturação não usada. A suíte completa não foi rodada; fica para a verificação final.
+
+### SI-03.18 (amendment of SI-03.2 + SI-03.5) — URLs de parte assinam o tamanho exato de cada parte
+- **Status:** pending
+- **Tests:** —
+- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-02 Revision 2026-12-23 (ContentLength por parte).
+
+### SI-03.19 (amendment of SI-03.4) — filename rejeita caracteres de controle e conta code points
+- **Status:** pending
+- **Tests:** —
+- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-02 Revision 2026-12-23 (validação de filename).
+
+### SI-03.20 (amendment of SI-03.7) — abortUpload apaga o objeto completo quando o storage responde NoSuchUpload
+- **Status:** pending
+- **Tests:** —
+- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-11 Revision 2026-12-23 (abortUpload com NoSuchUpload).

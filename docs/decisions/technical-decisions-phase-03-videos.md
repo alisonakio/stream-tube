@@ -80,6 +80,10 @@ Given (not reopened): object storage is S3-compatible (MinIO in dev, S3 in prod)
 
 **Decision:** A (S3 multipart with presigned part URLs)
 
+**Revisions:**
+- 2026-12-23 — `presignUploadPart` assina o `ContentLength` de cada parte: `UPLOAD_PART_SIZE_BYTES` (16 MiB) nas partes cheias e `declared_size_bytes - (part_count - 1) * UPLOAD_PART_SIZE_BYTES` na última. Rationale: a review 2 (docs/revisions/revision-2-upload-part-size-unbounded.md) mostrou que cada URL aceita até 5 GiB, então o limite de 10 GiB só era conferido no `/upload/complete`. Conferido no MinIO local: com `ContentLength`, `content-length` entra em `X-Amz-SignedHeaders` e um PUT de outro tamanho recebe 403. O cliente passa a ter de enviar cada parte com o tamanho exato. Presigned POST foi descartado porque não serve para `UploadPart`. A Option A continua a mesma; o Con "o tamanho total é garantido pela API, não pelo storage" deixa de valer por parte.
+- 2026-12-23 — `CreateVideoDto.filename` rejeita caracteres de controle (`\p{Cc}`, inclusive `\u0000`) e limita o tamanho a 255 code points (`Array.from(filename).length`), com resposta 400. Rationale: a review 2 (docs/revisions/revision-2-filename-validation-500.md) mostrou dois valores que passam pelo `@Length` e quebram o insert em `original_filename varchar(255)`, respondendo 500. A Option A continua a mesma; isto só detalha a validação do início do upload.
+
 ---
 
 ## TD-03: S3 Client Library
@@ -364,6 +368,7 @@ Given (not reopened): object storage is S3-compatible (MinIO in dev, S3 in prod)
 
 **Revisions:**
 - 2026-12-23 — Falha terminal apaga objeto e thumbnail; o catch do `initiateUpload` aborta o multipart; o sweeper não fica preso no mesmo lote. Rationale: a review 1 achou três pontos (docs/revisions/revision-1-failed-videos-orphan-storage.md, revision-1-initiate-upload-cleanup-leak.md, revision-1-sweeper-batch-starvation.md). (1) Toda transição para `failed` (`UNSUPPORTED_FORMAT`, `PROBE_FAILED`, `THUMBNAIL_FAILED`, `UPLOAD_ABANDONED` com objeto já completo, além do `SIZE_MISMATCH` que já fazia isso) apaga `videos/<public_id>` e a thumbnail, se existir. Sem isso, até 10 GiB ficam no bucket sem nenhuma rotina que limpe. (2) No catch do `initiateUpload`, se `multipart_upload_id` já foi definido, chama `abortMultipartUpload`. A limpeza fica num try/catch próprio, para que o erro original seja sempre relançado. (3) O lote do sweep não pode ser monopolizado por registros que ele pula (job ainda pendente, abort falhando): pagina por keyset sobre `(updated_at, id)` até esgotar, ou exclui esses registros da consulta. A Option A continua a mesma. Só a cobertura da limpeza e a forma de varrer os registros ficam explícitas.
+- 2026-12-23 — Em `abortUpload`, quando o storage responde `NoSuchUpload`, o objeto `videos/<public_id>` também é apagado. O delete condicional da linha (`processing_status = uploading`) e o `deleteObject` rodam na mesma transação, nesta ordem: se `affected === 0`, responde 409 sem tocar no storage; se o `deleteObject` falhar, a transação é desfeita, o erro sobe e a linha fica para nova tentativa. Rationale: a review 2 (docs/revisions/revision-2-abort-upload-orphan-object.md) mostrou que um `complete` que falhou antes do update deixa até 10 GiB sem nenhuma linha apontando. A correção sugerida (`headObject` + `deleteObject` antes de apagar a linha) foi ajustada: sem travar a linha antes, um `complete` concorrente poderia passá-la a `processing` e perder o objeto. O `headObject` é dispensável, porque o `DeleteObject` é idempotente. A Option A continua a mesma.
 
 ---
 

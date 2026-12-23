@@ -3,7 +3,7 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-21T20:39:27Z"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T12:43:04Z"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T14:29:28Z"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-21T20:39:27Z"
   docs/phases/phase-01-configuracao-base/context.md: "2026-12-21T20:39:27Z"
   docs/phases/phase-02-auth/context.md: "2026-12-21T20:39:27Z"
@@ -33,16 +33,18 @@ sources_mtime:
 
 **Deliverables:** upload de até 10GB funcional, processamento automático do vídeo, streaming funcionando, URLs únicas geradas.
 
-**Affected subprojects:** _None explicitly mentioned in the phase section of project-plan.md._
+**Affected subprojects:** _None named explicitly in the phase body. project-plan.md does not mention `nestjs-project` or `next-frontend` for this phase._
 
 **Deferred subprojects:** _None._
 
-**Sequencing notes:** "> Depende de: Fase 01, Fase 02". Intro sentence: "Upload de arquivos grandes sem travar o sistema, processamento automático do vídeo e geração de URL única."
+**Sequencing notes:** > Depende de: Fase 01, Fase 02
+
+Phase intro (verbatim): "Upload de arquivos grandes sem travar o sistema, processamento automático do vídeo e geração de URL única."
 
 **Neighbors (for boundary detection only):**
 
-- **Phase 02:** Fase 02 — Cadastro, Login e Gerenciamento de Conta (> Depende de: Fase 01)
-- **Phase 04:** Fase 04 — Gerenciamento de Vídeos e Canal (> Depende de: Fase 02, Fase 03)
+- **Phase 02:** Cadastro, Login e Gerenciamento de Conta. "> Depende de: Fase 01"
+- **Phase 04:** Gerenciamento de Vídeos e Canal. "> Depende de: Fase 02, Fase 03"
 
 ## Decisions Index
 
@@ -50,6 +52,7 @@ sources_mtime:
 |-----|--------|-------|-------|--------|----------|-----------|
 | phase-03-videos/TD-01 | phase | Backend | Message Queue for Video Processing Jobs | decided | A (BullMQ on Redis) | bullmq, @nestjs/bullmq |
 | phase-03-videos/TD-02 | phase | Backend | 10GB Upload Protocol Without Passing Through the API | decided | A (S3 multipart with presigned part URLs) | — |
+|     └─ Last revision: 2026-12-23 — `CreateVideoDto.filename` rejeita caracteres de controle (`\p{Cc}`, inclusive… | | | | | | |
 | phase-03-videos/TD-03 | phase | Backend | S3 Client Library | decided | A (AWS SDK v3) | @aws-sdk/client-s3, @aws-sdk/s3-request-presigner |
 | phase-03-videos/TD-04 | phase | Backend | Storage Endpoint Topology (internal vs. browser-facing URL) | decided | A (Internal + public endpoint keys) | — |
 | phase-03-videos/TD-05 | phase | Backend | Video Worker Deployment Model | decided | A (Same codebase, separate entrypoint and service) | — |
@@ -61,7 +64,7 @@ sources_mtime:
 | phase-03-videos/TD-10 | phase | Backend | Video Status Lifecycle Model | decided | A (Two status columns) | — |
 |     └─ Last revision: 2026-12-23 — Quando o update condicional do `completeUpload` afeta 0 linhas, o vídeo é rel… | | | | | | |
 | phase-03-videos/TD-11 | phase | Backend | Processing Failure Handling and Abandoned Upload Cleanup | decided | A (Retries + unrecoverable + sweep + storage expiry) | — |
-|     └─ Last revision: 2026-12-23 — Falha terminal apaga objeto e thumbnail; o catch do `initiateUpload` aborta o multip… | | | | | | |
+|     └─ Last revision: 2026-12-23 — Em `abortUpload`, quando o storage responde `NoSuchUpload`, o objeto `videos/<pu… | | | | | | |
 
 _Source files:_
 
@@ -92,6 +95,10 @@ _Source files:_
 
 **Recommendation:** A (presigned multipart). It is the only option where video bytes skip the API, it needs no extra service, and it behaves the same on MinIO and S3. Part size is a policy to fix here: e.g. 16 MiB parts give about 640 parts for 10GB, well under S3's 10,000-part limit and above its 5 MiB minimum.
 **Libraries:** —
+
+**Revisions:**
+- 2026-12-23 — `presignUploadPart` assina o `ContentLength` de cada parte: `UPLOAD_PART_SIZE_BYTES` (16 MiB) nas partes cheias e `declared_size_bytes - (part_count - 1) * UPLOAD_PART_SIZE_BYTES` na última. Rationale: a review 2 (docs/revisions/revision-2-upload-part-size-unbounded.md) mostrou que cada URL aceita até 5 GiB, então o limite de 10 GiB só era conferido no `/upload/complete`. Conferido no MinIO local: com `ContentLength`, `content-length` entra em `X-Amz-SignedHeaders` e um PUT de outro tamanho recebe 403. O cliente passa a ter de enviar cada parte com o tamanho exato. Presigned POST foi descartado porque não serve para `UploadPart`. A Option A continua a mesma; o Con "o tamanho total é garantido pela API, não pelo storage" deixa de valer por parte.
+- 2026-12-23 — `CreateVideoDto.filename` rejeita caracteres de controle (`\p{Cc}`, inclusive `\u0000`) e limita o tamanho a 255 code points (`Array.from(filename).length`), com resposta 400. Rationale: a review 2 (docs/revisions/revision-2-filename-validation-500.md) mostrou dois valores que passam pelo `@Length` e quebram o insert em `original_filename varchar(255)`, respondendo 500. A Option A continua a mesma; isto só detalha a validação do início do upload.
 
 ### phase-03-videos/TD-03
 
@@ -148,6 +155,7 @@ _Source files:_
 
 **Revisions:**
 - 2026-12-23 — Falha terminal apaga objeto e thumbnail; o catch do `initiateUpload` aborta o multipart; o sweeper não fica preso no mesmo lote. Rationale: a review 1 achou três pontos (docs/revisions/revision-1-failed-videos-orphan-storage.md, revision-1-initiate-upload-cleanup-leak.md, revision-1-sweeper-batch-starvation.md). (1) Toda transição para `failed` (`UNSUPPORTED_FORMAT`, `PROBE_FAILED`, `THUMBNAIL_FAILED`, `UPLOAD_ABANDONED` com objeto já completo, além do `SIZE_MISMATCH` que já fazia isso) apaga `videos/<public_id>` e a thumbnail, se existir. Sem isso, até 10 GiB ficam no bucket sem nenhuma rotina que limpe. (2) No catch do `initiateUpload`, se `multipart_upload_id` já foi definido, chama `abortMultipartUpload`. A limpeza fica num try/catch próprio, para que o erro original seja sempre relançado. (3) O lote do sweep não pode ser monopolizado por registros que ele pula (job ainda pendente, abort falhando): pagina por keyset sobre `(updated_at, id)` até esgotar, ou exclui esses registros da consulta. A Option A continua a mesma. Só a cobertura da limpeza e a forma de varrer os registros ficam explícitas.
+- 2026-12-23 — Em `abortUpload`, quando o storage responde `NoSuchUpload`, o objeto `videos/<public_id>` também é apagado. O delete condicional da linha (`processing_status = uploading`) e o `deleteObject` rodam na mesma transação, nesta ordem: se `affected === 0`, responde 409 sem tocar no storage; se o `deleteObject` falhar, a transação é desfeita, o erro sobe e a linha fica para nova tentativa. Rationale: a review 2 (docs/revisions/revision-2-abort-upload-orphan-object.md) mostrou que um `complete` que falhou antes do update deixa até 10 GiB sem nenhuma linha apontando. A correção sugerida (`headObject` + `deleteObject` antes de apagar a linha) foi ajustada: sem travar a linha antes, um `complete` concorrente poderia passá-la a `processing` e perder o objeto. O `headObject` é dispensável, porque o `DeleteObject` é idempotente. A Option A continua a mesma.
 
 ## Inherited Decisions Detail
 
