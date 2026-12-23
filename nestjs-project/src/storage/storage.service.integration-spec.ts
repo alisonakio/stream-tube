@@ -108,6 +108,7 @@ describe('StorageService (integration)', () => {
           key,
           uploadId,
           partNumber,
+          body.length,
           300,
         );
         const res = await sendSigned(url, 'PUT', { body });
@@ -127,7 +128,13 @@ describe('StorageService (integration)', () => {
       const key = newKey();
       const uploadId = await storage.createMultipartUpload(key, 'video/mp4');
 
-      const url = await storage.presignUploadPart(key, uploadId, 1, 300);
+      const url = await storage.presignUploadPart(
+        key,
+        uploadId,
+        1,
+        PART_2_SIZE,
+        300,
+      );
       await storage.abortMultipartUpload(key, uploadId);
 
       expect(new URL(url).host).toBe(
@@ -141,10 +148,41 @@ describe('StorageService (integration)', () => {
       expect(url).not.toMatch(/x-amz-sdk-checksum-algorithm/i);
     });
 
+    it('should accept only a PUT of the signed size', async () => {
+      const key = newKey();
+      const uploadId = await storage.createMultipartUpload(key, 'video/mp4');
+      const url = await storage.presignUploadPart(
+        key,
+        uploadId,
+        1,
+        PART_2_SIZE,
+        300,
+      );
+      const put = (size: number) =>
+        sendSigned(url, 'PUT', { body: Buffer.alloc(size, 4) });
+
+      expect(new URL(url).searchParams.get('X-Amz-SignedHeaders')).toContain(
+        'content-length',
+      );
+      expect((await put(PART_2_SIZE + 1)).status).toBe(403);
+      expect((await put(PART_2_SIZE - 1)).status).toBe(403);
+      const accepted = await put(PART_2_SIZE);
+      expect(accepted.status).toBe(200);
+      expect(accepted.headers.etag).toBeTruthy();
+
+      await storage.abortMultipartUpload(key, uploadId);
+    });
+
     it('should drop pending parts when the multipart upload is aborted', async () => {
       const key = newKey();
       const uploadId = await storage.createMultipartUpload(key, 'video/mp4');
-      const url = await storage.presignUploadPart(key, uploadId, 1, 300);
+      const url = await storage.presignUploadPart(
+        key,
+        uploadId,
+        1,
+        PART_2_SIZE,
+        300,
+      );
       const res = await sendSigned(url, 'PUT', {
         body: Buffer.alloc(PART_2_SIZE, 3),
       });

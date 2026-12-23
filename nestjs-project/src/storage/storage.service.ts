@@ -95,10 +95,15 @@ export class StorageService implements OnModuleDestroy {
     return UploadId;
   }
 
+  /**
+   * `contentLength` is signed into the URL, so the storage refuses a PUT of
+   * any other size.
+   */
   async presignUploadPart(
     key: string,
     uploadId: string,
     partNumber: number,
+    contentLength: number,
     expiresIn: number,
   ): Promise<string> {
     return getSignedUrl(
@@ -108,6 +113,7 @@ export class StorageService implements OnModuleDestroy {
         Key: key,
         UploadId: uploadId,
         PartNumber: partNumber,
+        ContentLength: contentLength,
       }),
       { expiresIn },
     );

@@ -22,6 +22,7 @@ import {
 } from '../src/videos/entities/video.entity';
 import {
   PROCESS_VIDEO_JOB,
+  UPLOAD_PART_SIZE_BYTES,
   VIDEO_PROCESSING_QUEUE,
 } from '../src/videos/videos.constants';
 
@@ -94,9 +95,10 @@ describe('videos-upload-complete', () => {
     }
   });
 
-  /** Creates the owner's video and uploads its single part. */
+  /** Creates the owner's video and uploads its first part. */
   async function uploadVideo(
     declaredSize = PART_BYTES.length,
+    partBytes = PART_BYTES,
   ): Promise<{ videoId: string; parts: UploadedPart[] }> {
     const created = await request(app.getHttpServer())
       .post('/videos')
@@ -115,7 +117,7 @@ describe('videos-upload-complete', () => {
       .send({ part_numbers: [1] })
       .expect(200);
     const [{ url }] = bodyOf(signed).parts as { url: string }[];
-    const put = await putSignedUrl(url, PART_BYTES);
+    const put = await putSignedUrl(url, partBytes);
     expect(put.status).toBe(200);
 
     return { videoId, parts: [{ part_number: 1, etag: put.etag! }] };
@@ -194,8 +196,12 @@ describe('videos-upload-complete', () => {
   });
 
   test('tamanho-divergente-falha-o-video', async () => {
-    // Declares one byte more than the part actually sent
-    const { videoId, parts } = await uploadVideo(PART_BYTES.length + 1);
+    // Each part URL only takes its exact size, so the mismatch comes from
+    // completing without the second (last) part of the declared file
+    const { videoId, parts } = await uploadVideo(
+      UPLOAD_PART_SIZE_BYTES + PART_BYTES.length,
+      Buffer.alloc(UPLOAD_PART_SIZE_BYTES, 3),
+    );
 
     const res = await complete(ownerToken, videoId, parts).expect(400);
 

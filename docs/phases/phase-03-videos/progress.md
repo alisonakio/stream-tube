@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 17/20 completed
+**SIs:** 18/20 completed
 
 ### SI-03.1 — Infra: MinIO, Redis e configuração de storage/fila
 - **Status:** completed
@@ -229,9 +229,12 @@
   - `tsc --noEmit` passou. O ESLint ficou limpo nos 3 arquivos alterados depois de corrigir uma variável de desestruturação não usada. A suíte completa não foi rodada; fica para a verificação final.
 
 ### SI-03.18 (amendment of SI-03.2 + SI-03.5) — URLs de parte assinam o tamanho exato de cada parte
-- **Status:** pending
-- **Tests:** —
-- **Observations:** Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-02 Revision 2026-12-23 (ContentLength por parte).
+- **Status:** completed
+- **Tests:** unit + integração do SI 89 passing; e2e `videos-upload-part-size` 3 passing; suíte completa 355 (unit/integração) e 91 (e2e) passing
+- **Observations:**
+  - Appended by /plan-build append-mode on 2026-12-23; tracks delta from phase-03-videos/TD-02 Revision 2026-12-23 (ContentLength por parte).
+  - Passar `ContentLength` no `UploadPartCommand` já coloca `content-length` em `X-Amz-SignedHeaders`; não foi preciso usar `signableHeaders` no `getSignedUrl`.
+  - `test/videos-upload-complete.e2e-spec.ts` foi ajustado fora da lista do plano: `tamanho-divergente-falha-o-video` enviava uma parte menor que o declarado, o que o storage agora recusa com `403`. O teste passou a declarar duas partes e concluir só com a primeira, com as mesmas asserções.
 
 ### SI-03.19 (amendment of SI-03.4) — filename rejeita caracteres de controle e conta code points
 - **Status:** pending
