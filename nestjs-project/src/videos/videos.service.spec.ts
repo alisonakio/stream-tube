@@ -1,4 +1,5 @@
 import { getQueueToken } from '@nestjs/bullmq';
+import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { QueryFailedError } from 'typeorm';
@@ -282,6 +283,62 @@ describe('VideosService', () => {
         /No channel/,
       );
       expect(videoRepository.save).not.toHaveBeenCalled();
+    });
+
+    describe('when it fails after opening the multipart upload', () => {
+      const saveFailure = new Error('update failed');
+
+      beforeEach(() => {
+        videoRepository.update.mockRejectedValueOnce(saveFailure);
+      });
+
+      it('should abort the multipart upload and rethrow the original error', async () => {
+        storageService.abortMultipartUpload.mockResolvedValueOnce(undefined);
+
+        await expect(service.initiateUpload(USER_ID, buildDto())).rejects.toBe(
+          saveFailure,
+        );
+
+        const saved = videoRepository.save.mock.calls[0][0];
+        expect(storageService.abortMultipartUpload).toHaveBeenCalledWith(
+          `videos/${saved.public_id}`,
+          UPLOAD_ID,
+        );
+        expect(videoRepository.delete).toHaveBeenCalledWith('video-uuid');
+      });
+
+      it('should rethrow the original error when the abort also fails', async () => {
+        const loggerError = jest
+          .spyOn(Logger.prototype, 'error')
+          .mockImplementation(() => undefined);
+        storageService.abortMultipartUpload.mockRejectedValueOnce(
+          new Error('abort failed'),
+        );
+
+        await expect(service.initiateUpload(USER_ID, buildDto())).rejects.toBe(
+          saveFailure,
+        );
+
+        expect(loggerError).toHaveBeenCalledWith(
+          expect.stringContaining('Failed to abort orphaned multipart upload'),
+        );
+        expect(videoRepository.delete).toHaveBeenCalledWith('video-uuid');
+        loggerError.mockRestore();
+      });
+    });
+
+    it('should not abort when it fails before opening the multipart upload', async () => {
+      const storageFailure = new Error('storage down');
+      storageService.createMultipartUpload.mockRejectedValueOnce(
+        storageFailure,
+      );
+
+      await expect(service.initiateUpload(USER_ID, buildDto())).rejects.toBe(
+        storageFailure,
+      );
+
+      expect(storageService.abortMultipartUpload).not.toHaveBeenCalled();
+      expect(videoRepository.delete).toHaveBeenCalledWith('video-uuid');
     });
   });
 

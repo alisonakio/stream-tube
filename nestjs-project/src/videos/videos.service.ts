@@ -140,6 +140,12 @@ export class VideosService {
         multipart_upload_id: video.multipart_upload_id,
       });
     } catch (err) {
+      if (video.multipart_upload_id) {
+        await this.abortOrphanedUpload(
+          video.storage_key,
+          video.multipart_upload_id,
+        );
+      }
       // Without an upload id the draft can never receive bytes: drop it
       await this.videoRepository.delete(video.id);
       throw err;
@@ -153,6 +159,24 @@ export class VideosService {
       part_size_bytes: UPLOAD_PART_SIZE_BYTES,
       part_count: computePartCount(dto.size_bytes),
     };
+  }
+
+  /**
+   * Compensation for a failed initiateUpload: frees the multipart upload the
+   * storage already opened. A failure here is only logged, so the caller
+   * still gets the error that made the initiate fail.
+   */
+  private async abortOrphanedUpload(
+    key: string,
+    uploadId: string,
+  ): Promise<void> {
+    try {
+      await this.storageService.abortMultipartUpload(key, uploadId);
+    } catch (cleanupErr) {
+      this.logger.error(
+        `Failed to abort orphaned multipart upload for ${key}: ${cleanupErr instanceof Error ? cleanupErr.name : String(cleanupErr)}`,
+      );
+    }
   }
 
   /**
